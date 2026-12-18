@@ -70,7 +70,7 @@ task_handle_t asc_sleep(uint64_t ms) {
     task_entry_t te = {
         .fptr = __internal_async_sleep,
         .value = (void*)ms,
-        .arg_size = sizeof(void*),
+        .arg_size = 0,
         .n_pages = 0,
         .arg_malloced = 0
     };
