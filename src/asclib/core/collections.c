@@ -262,7 +262,7 @@ int gal_pop(g_arrlist_t* arr, void* buffer) {
 
 ///////////////////////////
 
-#define MAX(a, b) (a >= b)? a : b 
+#define MAX(a, b) (((a) >= (b)) ? (a) : (b))
 
 // Initial capacity 3 + task capacity
 fd_map_t* fd_map_alloc() {
@@ -287,8 +287,8 @@ void fdm_free(fd_map_t** fdm) {
 
 int fdm_add_entry(fd_map_t* fdm, int fd, task_handle_t th) {
     if ((size_t)fd >= fdm->capacity) {
-        size_t new_cap = MAX((size_t)fd, fdm->capacity * 2);
-        fdm->data = realloc(fdm->data, new_cap);
+        size_t new_cap = MAX((size_t)fd + 1, fdm->capacity * 2);
+        fdm->data = realloc(fdm->data, sizeof(task_handle_t) * new_cap);
         fdm->occ = realloc(fdm->occ, new_cap);
         memset(fdm->occ + fdm->capacity, 0, new_cap - fdm->capacity);
         fdm->capacity = new_cap;
@@ -307,8 +307,9 @@ int fdm_add_entry(fd_map_t* fdm, int fd, task_handle_t th) {
 
 inline int fdm_remove_entry(fd_map_t* fdm, int fd) {
     if (!fdm->occ[fd]) return 0;
-    fdm->occ[fd] = 0; return 1;
+    fdm->occ[fd] = 0;
     fdm->size--;
+    return 1;
 }
 
 inline int fdm_contains(fd_map_t* fdm, int fd) { return (fdm->occ[fd] == 1); }
