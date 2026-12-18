@@ -67,8 +67,9 @@ typedef struct _CleanUP_Routine {
 */
 #define task_entry(task_function, ...)                              \
 ({                                                                  \
-    __ASCLIB__##task_function##__ARGDECL __packet =                 \
-                    (__ASCLIB__##task_function##__ARGDECL){         \
+    __ASCLIB__##task_function##__ARGDECL* __packet =                \
+        malloc(sizeof(__ASCLIB__##task_function##__ARGDECL));       \
+    *__packet = (__ASCLIB__##task_function##__ARGDECL){             \
         ._d = 0,                                                    \
         __VA_ARGS__                                                 \
     };                                                              \
@@ -76,16 +77,18 @@ typedef struct _CleanUP_Routine {
                                                                     \
     (task__arg__constructor){                                       \
         .fptr = task_function,                                      \
-        .value = &__packet,                                         \
+        .value = __packet,                                          \
         .arg_size = sizeof(__ASCLIB__##task_function##__ARGDECL),   \
-        .n_pages = TASK_DEFAULT_PAGES                               \
+        .n_pages = TASK_DEFAULT_PAGES,                              \
+        .arg_malloced = 1                                           \
     };                                                              \
 })
 
 #define task_entry_ex(task_function, stack_pages, ...)              \
 ({                                                                  \
-    __ASCLIB__##task_function##__ARGDECL __packet =                 \
-                    (__ASCLIB__##task_function##__ARGDECL){         \
+    __ASCLIB__##task_function##__ARGDECL* __packet =                \
+        malloc(sizeof(__ASCLIB__##task_function##__ARGDECL));       \
+    *__packet = (__ASCLIB__##task_function##__ARGDECL){             \
         ._d = 0,                                                    \
         __VA_ARGS__                                                 \
     };                                                              \
@@ -93,9 +96,10 @@ typedef struct _CleanUP_Routine {
                                                                     \
     (task__arg__constructor){                                       \
         .fptr = task_function,                                      \
-        .value = &__packet,                                         \
+        .value = __packet,                                          \
         .arg_size = sizeof(__ASCLIB__##task_function##__ARGDECL),   \
-        .n_pages = stack_pages                                      \
+        .n_pages = stack_pages,                                     \
+        .arg_malloced = 1                                           \
     };                                                              \
 })
 

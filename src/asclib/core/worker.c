@@ -36,6 +36,7 @@ worker_t* worker_create(size_t n_tasks, ...) {
             .fptr = te.fptr, 
             .arg = te.value,
             .arg_size = te.arg_size,
+            .arg_is_malloced = te.arg_malloced,
             .cleanup = NULL,
             .status = UNITIALIZED, 
             .dyn_created = 0,
