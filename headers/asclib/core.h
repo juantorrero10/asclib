@@ -216,12 +216,14 @@ void __task_drop_impl(task_handle_t th);
 
 #define any_some_or(type, res, fallback)        \
     ({                                            \
-        any_result _r = (res);                \
+        any_result _r = (res);                    \
+        type _val = (type){0};                    \
         if (!_r.some) {                           \
-            fallback;                      \
+            fallback;                             \
+        } else {                                  \
+            _val = *(type*)_r.winner_return;      \
+            free(_r.winner_return);               \
         }                                         \
-        type _val = *(type*)_r.winner_return;     \
-        free(_r.winner_return);                   \
         _val;                                     \
     })
 

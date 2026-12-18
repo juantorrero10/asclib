@@ -438,7 +438,12 @@ void __task_wait_on_fd(int fd) {
 void task_detach(task_handle_t target) {
     worker_t* w = tl_worker;
     ASSERT_CONTEXT(w, "detach()");
-    if (target == (size_t)-1) target = w->tasks.current;
+    if (target == (size_t)-1) {
+        target = w->tasks.current;
+    } else {
+        target = LOWER_32(target);
+    }
+    if (target >= w->tasks.capacity || !w->tasks.arr[target]) return;
     w->tasks.arr[target]->detached = 1;
 
     // Alert any task that he have detached
