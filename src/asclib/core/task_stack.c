@@ -44,14 +44,10 @@ void create_stack_frame(size_t stack_size, TCB* t, uint32_t alloc_guard) {
     // Align 16 bytes for ABI
     sp = (uint8_t*)((uintptr_t)sp & ~0xF);
 
-    if (t->arg != NULL && t->arg_size > 0) {
+    if (!t->arg_is_malloced && t->arg != NULL && t->arg_size > 0) {
         size_t aligned = (t->arg_size + 15) & ~(size_t)15;
         sp -= aligned;
         memcpy(sp, t->arg, t->arg_size);
-        if (t->arg_is_malloced) {
-            free(t->arg);
-            t->arg_is_malloced = 0;
-        }
         t->arg = sp;
     }
 
