@@ -1,6 +1,9 @@
 #ifndef CLEANUP_H_
 #define CLEANUP_H_
 
+#include <stdint.h>
+#include <stdlib.h>
+
 /**
  * This function contains macros and function for automatic cleanup with clean_on_drop().
  */
