@@ -58,8 +58,6 @@ static void* __internal_read(void* __arg) {
     int r = ap->toggle_blocking; (void)r;
     int o = ap->read_or_recv;
 
-    free(ap);
-
     __claim_fd(fd, GET_FULL_HANDLE(), EPOLLIN);
     if(r) set_nonblock(fd);
 
@@ -98,8 +96,6 @@ static void* __internal_write(void* __arg) {
     size_t written_so_far = 0;
     int r = ap->toggle_blocking; (void)r;
     int send_or_write = ap->send_or_write;
-
-    free(ap);
 
     __claim_fd(fd, GET_FULL_HANDLE(), EPOLLOUT);
     if (r) set_nonblock(fd);
@@ -149,18 +145,18 @@ int asc_open(const char* path, int flags, mode_t mode) {
 
 
 task_handle_t asc_write(int fd, void* buff, size_t __n) {
-    struct _Async_Write_Params* ap = malloc(sizeof(struct _Async_Write_Params));
-    ap->fd = fd;
-    ap->buff = buff;
-    ap->n = __n;
-    ap->send_or_write = 1;
-
-    ap->toggle_blocking = (fd == 1 || fd == 2) ? 1 : 0;
+    struct _Async_Write_Params ap = {
+        .fd = fd,
+        .buff = buff,
+        .n = __n,
+        .send_or_write = 1,
+        .toggle_blocking = (fd == 1 || fd == 2) ? 1 : 0,
+    };
 
     task_entry_t te = {
         .fptr = __internal_write,
-        .value = ap,
-        .arg_size = sizeof(void*),
+        .value = &ap,
+        .arg_size = sizeof(ap),
         .n_pages = 0,
     };
 
@@ -170,18 +166,18 @@ task_handle_t asc_write(int fd, void* buff, size_t __n) {
 }
 
 task_handle_t asc_send(int fd, void* buff, size_t __n) {
-    struct _Async_Write_Params* ap = malloc(sizeof(struct _Async_Write_Params));
-    ap->fd = fd;
-    ap->buff = buff;
-    ap->n = __n;
-    ap->send_or_write = 0;
-
-    ap->toggle_blocking = (fd >= 1 && fd <= 2);
+    struct _Async_Write_Params ap = {
+        .fd = fd,
+        .buff = buff,
+        .n = __n,
+        .send_or_write = 0,
+        .toggle_blocking = (fd >= 1 && fd <= 2),
+    };
 
     task_entry_t te = {
         .fptr = __internal_write,
-        .value = ap,
-        .arg_size = sizeof(void*),
+        .value = &ap,
+        .arg_size = sizeof(ap),
         .n_pages = 0,
     };
 
@@ -191,18 +187,18 @@ task_handle_t asc_send(int fd, void* buff, size_t __n) {
 }
 
 task_handle_t asc_read(int fd, void* buff, size_t __n) {
-    struct _Async_Read_Params* ap = malloc(sizeof(struct _Async_Read_Params));
-
-    ap->fd = fd;
-    ap->buff = buff;
-    ap->n = __n;
-    ap->toggle_blocking = (fd == 0);
-    ap->read_or_recv = 0;
+    struct _Async_Read_Params ap = {
+        .fd = fd,
+        .buff = buff,
+        .n = __n,
+        .toggle_blocking = (fd == 0),
+        .read_or_recv = 0,
+    };
 
     task_entry_t te = {
         .fptr = __internal_read,
-        .value = ap,
-        .arg_size = sizeof(void*),
+        .value = &ap,
+        .arg_size = sizeof(ap),
         .n_pages = 0,
     };
 
@@ -211,18 +207,18 @@ task_handle_t asc_read(int fd, void* buff, size_t __n) {
 }
 
 task_handle_t asc_recv(int fd, void* buff, size_t __n) {
-    struct _Async_Read_Params* ap = malloc(sizeof(struct _Async_Read_Params));
-
-    ap->fd = fd;
-    ap->buff = buff;
-    ap->n = __n;
-    ap->toggle_blocking = (fd == 0);
-    ap->read_or_recv = 1;
+    struct _Async_Read_Params ap = {
+        .fd = fd,
+        .buff = buff,
+        .n = __n,
+        .toggle_blocking = (fd == 0),
+        .read_or_recv = 1,
+    };
 
     task_entry_t te = {
         .fptr = __internal_read,
-        .value = ap,
-        .arg_size = sizeof(void*),
+        .value = &ap,
+        .arg_size = sizeof(ap),
         .n_pages = 0,
     };
 
