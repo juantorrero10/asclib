@@ -32,6 +32,7 @@ typedef enum {
 typedef struct _Task_Ctx_Block {
     void* (*fptr)(void* arg);
     void* arg;            // Always 8-bytes
+    size_t arg_size;
     int arg_is_malloced;
     ctx_t ctx;
 
@@ -60,6 +61,8 @@ typedef struct _Task_Ctx_Block {
     size_t await_group;     //
     int detached;           // Bool, A children task can outlive its father, it will clean up itself after
     void* returned;         // Singular retuned value. Outside of normal result_array
+    uint8_t ret_inline[16];
+    int ret_is_inline;
 
 }TCB;
 

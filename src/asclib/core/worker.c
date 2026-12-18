@@ -35,6 +35,7 @@ worker_t* worker_create(size_t n_tasks, ...) {
         TCB template = (TCB){ 
             .fptr = te.fptr, 
             .arg = te.value,
+            .arg_size = te.arg_size,
             .cleanup = NULL,
             .status = UNITIALIZED, 
             .dyn_created = 0,
@@ -48,6 +49,7 @@ worker_t* worker_create(size_t n_tasks, ...) {
         };
 
         memcpy(tasklisk[i], &template, sizeof(TCB));
+        create_stack_frame(tasklisk[i]->stack_size, tasklisk[i], tasklisk[i]->guard_page);
     }
     va_end(args);
 

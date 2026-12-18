@@ -19,6 +19,8 @@ typedef size_t task_handle_t;
 
 typedef struct _Await_Any_Result {
     void* winner_return;
+    uint8_t winner_inline[16];
+    int winner_is_inline;
     task_handle_t winner;
     size_t winner_idx;
     task_handle_t* losers;
@@ -91,6 +93,7 @@ typedef struct _Await_All_Result {
 #define HANDLE_IGNORE (size_t)-1
 
 void* __task_alloc_ret_val(size_t s, void* v);
+void __task_await_ret_impl(task_handle_t th, void* out_buf, size_t out_size);
 
 
 #endif // TASKS_TASK_CONTROL_H_
