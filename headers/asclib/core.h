@@ -24,6 +24,8 @@ typedef struct _Task_Entry_ {
 
 typedef struct _Await_Any_Result {
     void* winner_return;
+    uint8_t winner_inline[16];
+    int winner_is_inline;
     task_handle_t winner;
     size_t winner_idx;
     task_handle_t* losers;
@@ -107,6 +109,7 @@ void __task_yield_impl();
 void task_detach(task_handle_t t);
 void* __task_alloc_ret_val(size_t s, void* src);
 void* __task_await_impl(task_handle_t th, int expect);
+void __task_await_ret_impl(task_handle_t th, void* out_buf, size_t out_size);
 any_result __task_await_any_impl(task_handle_t* handles, size_t count);
 all_result __task_await_all_impl(task_handle_t* handles, size_t num_task);
 task_handle_t __task_create(task__arg__constructor te);
@@ -178,11 +181,8 @@ void __task_drop_impl(task_handle_t th);
 // await() but expect and recover a return value.
 // Runtime will panic if we expect value on a function that returns void
 #define await_ret(type, handle) ({ \
-    void* __ptr = __task_await_impl((handle), 1); \
-    type __val;\
-    if (!__ptr) __val = (type)0;\
-    else __val = *(type*)__ptr; \
-    free(__ptr); \
+    type __val = (type){0}; \
+    __task_await_ret_impl((handle), &__val, sizeof(type)); \
     __val; \
 })
 
@@ -221,8 +221,8 @@ void __task_drop_impl(task_handle_t th);
         if (!_r.some) {                           \
             fallback;                             \
         } else {                                  \
-            _val = *(type*)_r.winner_return;      \
-            free(_r.winner_return);               \
+            _val = _r.winner_is_inline ? *(type*)_r.winner_inline : *(type*)_r.winner_return; \
+            if (!_r.winner_is_inline) free(_r.winner_return); \
         }                                         \
         _val;                                     \
     })
@@ -240,8 +240,8 @@ void __task_drop_impl(task_handle_t th);
 
 
 #define any_ret(type, result) ({\
-    void* __ptr = result.winner_return;\
-    type __val = *(type*)__ptr; free(__ptr); \
+    type __val = (result).winner_is_inline ? *(type*)(result).winner_inline : *(type*)(result).winner_return;\
+    if (!(result).winner_is_inline) free((result).winner_return);\
     __val; \
 })
 
@@ -251,9 +251,8 @@ void __task_drop_impl(task_handle_t th);
  * Usage: task_spawn(my_func, .x = 10, .y = "hello");
  */
 #define task_spawn(name, ...) ({ \
-    __ASCLIB__##name##__ARGDECL* _a = malloc(sizeof(__ASCLIB__##name##__ARGDECL)); \
-    *_a = (__ASCLIB__##name##__ARGDECL){ __VA_ARGS__ }; \
-    task__arg__constructor _te = { .fptr = name, .value = _a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = TASK_DEFAULT_PAGES , .arg_malloced = 1}; \
+    __ASCLIB__##name##__ARGDECL _a = (__ASCLIB__##name##__ARGDECL){ __VA_ARGS__ }; \
+    task__arg__constructor _te = { .fptr = name, .value = &_a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = TASK_DEFAULT_PAGES , .arg_malloced = 0}; \
     __task_create(_te); \
 })
 
@@ -263,9 +262,8 @@ void __task_drop_impl(task_handle_t th);
  * Usage: task_spawn(my_func, .x = 10, .y = "hello");
  */
 #define task_spawn_ex(name, stack_pages, ...) ({ \
-    __ASCLIB__##name##__ARGDECL* _a = malloc(sizeof(__ASCLIB__##name##__ARGDECL)); \
-    *_a = (__ASCLIB__##name##__ARGDECL){ __VA_ARGS__ }; \
-    task__arg__constructor _te = { .fptr = name, .value = _a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = stack_pages , .arg_malloced = 1}; \
+    __ASCLIB__##name##__ARGDECL _a = (__ASCLIB__##name##__ARGDECL){ __VA_ARGS__ }; \
+    task__arg__constructor _te = { .fptr = name, .value = &_a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = stack_pages , .arg_malloced = 0}; \
     __task_create(_te); \
 })
 

@@ -72,7 +72,7 @@ void task_trampoline(void) {
         remove_dependencies(t->await_group);
     }
 
-    if (t->detached) {
+    if (t->detached && !t->ret_is_inline) {
         free(t->returned);
         // Cleanup on dispatcher
     }
@@ -110,7 +110,7 @@ void __task_yield_impl() {
     return; // <-- return to task 
 }
 
-void* __task_await_impl(task_handle_t th, int expect) {
+static void* __task_await_impl_internal(task_handle_t th, int expect, void* out_buf, size_t out_size) {
     worker_t* w = tl_worker;
     void* result = NULL;
 
@@ -129,7 +129,7 @@ void* __task_await_impl(task_handle_t th, int expect) {
     // Functions can 
     if (th == HANDLE_IGNORE) { 
         __task_yield_impl();
-        return calloc(1, 8);
+        return out_buf ? NULL : calloc(1, 8);
     }
     else {
         // Validate handle
@@ -140,9 +140,24 @@ void* __task_await_impl(task_handle_t th, int expect) {
 
     // If by the time we've called its already finished just cleanup and yield
     if (!TCB_AT(th) || STATUS_OF(th) == FINISHED) {
-        if (TCB_AT(th)) result = w->tasks.arr[th]->returned;
+        int is_inline = 0;
+        if (TCB_AT(th)) {
+            result = w->tasks.arr[th]->returned;
+            is_inline = w->tasks.arr[th]->ret_is_inline;
+        }
         if (expect && !result) {
             asc_error(WARN_EXPECT_NULL, "__task_await_impl()", (any_t)th);
+        }
+        if (out_buf) {
+            if (result) {
+                memcpy(out_buf, result, out_size);
+                if (!is_inline) free(result);
+            }
+            result = NULL;
+        } else if (is_inline) {
+            void* copy = malloc(16);
+            memcpy(copy, result, 16);
+            result = copy;
         }
         __task_destroy(th);
         __task_yield_impl();
@@ -171,7 +186,7 @@ void* __task_await_impl(task_handle_t th, int expect) {
     if (!TCB_AT(th) || w->tasks.arr[th]->detached) {
         asc_error(WARN_AWAITING_DETACHED_TASK, "__task_await_impl()", (any_t)th);
         w->tasks.arr[w->tasks.current]->status = READY;
-        return calloc(1, 8); //Return 0 
+        return out_buf ? NULL : calloc(1, 8); //Return 0 
     }
 
     t = w->tasks.arr[current_id];
@@ -180,11 +195,32 @@ void* __task_await_impl(task_handle_t th, int expect) {
     w->tasks.arr[w->tasks.current]->status = READY;
 
     result = w->tasks.arr[th]->returned;
+    int is_inline = w->tasks.arr[th]->ret_is_inline;
+
+    if (out_buf) {
+        if (result) {
+            memcpy(out_buf, result, out_size);
+            if (!is_inline) free(result);
+        }
+        result = NULL;
+    } else if (is_inline) {
+        void* copy = malloc(16);
+        memcpy(copy, result, 16);
+        result = copy;
+    }
 
     // Clean 
     __task_destroy(th);
 
     return result;
+}
+
+void* __task_await_impl(task_handle_t th, int expect) {
+    return __task_await_impl_internal(th, expect, NULL, 0);
+}
+
+void __task_await_ret_impl(task_handle_t th, void* out_buf, size_t out_size) {
+    __task_await_impl_internal(th, 1, out_buf, out_size);
 }
 
 any_result __task_await_any_impl(task_handle_t* handles, size_t num_task) {
@@ -235,6 +271,15 @@ any_result __task_await_any_impl(task_handle_t* handles, size_t num_task) {
         // This behaviour is allowed although uncouraged:
         // asc_error(WARN_TASK_ALREADY_FINISHED, "await_any()", (any_t)already_finished);
         result = w->tasks.arr[already_finished]->returned;
+        int is_inline = w->tasks.arr[already_finished]->ret_is_inline;
+        if (is_inline && result) {
+            memcpy(ret.winner_inline, result, sizeof(ret.winner_inline));
+            ret.winner_is_inline = 1;
+            ret.winner_return = ret.winner_inline;
+        } else {
+            ret.winner_return = result;
+        }
+        ret.some = (result != NULL);
         size_t idx = 0;
         for (size_t i = 0; i < num_task; i++)
         {
@@ -246,7 +291,6 @@ any_result __task_await_any_impl(task_handle_t* handles, size_t num_task) {
         free(gens);
         __task_destroy(already_finished);
         __task_yield_impl();
-        ret.winner_return = result;
         ret.winner = already_finished;
         ret.num_losers = num_task -1;
         last_any_result = malloc(sizeof(any_result));
@@ -303,15 +347,22 @@ any_result __task_await_any_impl(task_handle_t* handles, size_t num_task) {
     }
 
     result = w->tasks.arr[winner]->returned;
+    int is_inline = w->tasks.arr[winner]->ret_is_inline;
     ret.some = (result != NULL);
+
+    if (is_inline && result) {
+        memcpy(ret.winner_inline, result, sizeof(ret.winner_inline));
+        ret.winner_is_inline = 1;
+        ret.winner_return = (void*)1;
+    } else {
+        ret.winner_return = result;
+    }
 
     __task_destroy(winner);
     __task_destroy(virtual);
 
     w->tasks.arr[w->tasks.current]->w_reason = WAIT_NONE;
     w->tasks.arr[w->tasks.current]->wait_for.task = 0;
-
-    ret.winner_return = result;
 
     last_any_result = malloc(sizeof(any_result));
     memcpy(last_any_result, &ret, sizeof(any_result));
@@ -453,6 +504,15 @@ void task_detach(task_handle_t target) {
 }
 
 void* __task_alloc_ret_val(size_t s, void* src) {
+    worker_t* w = tl_worker;
+    if (w && w->tasks.current < w->tasks.capacity && TCB_AT(w->tasks.current) &&
+        w->tasks.arr[w->tasks.current]->dyn_created &&
+        s <= sizeof(w->tasks.arr[w->tasks.current]->ret_inline)) {
+        TCB* t = w->tasks.arr[w->tasks.current];
+        memcpy(t->ret_inline, src, s);
+        t->ret_is_inline = 1;
+        return t->ret_inline;
+    }
     void* dst = malloc(s);
     assert(dst);
     if (!dst) return NULL;

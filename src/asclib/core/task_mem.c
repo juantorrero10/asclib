@@ -75,6 +75,7 @@ task_handle_t __task_create_ex(task_entry_t te, size_t ov_stack_size, uint32_t _
     TCB t = {
         .fptr = te.fptr,
         .arg = te.value,
+        .arg_size = te.arg_size,
         .cleanup = NULL,
         .status = UNITIALIZED,
         .stack_size = ov_stack_size,
@@ -140,6 +141,7 @@ task_handle_t __task_create_ex(task_entry_t te, size_t ov_stack_size, uint32_t _
     if (!virtual_task) {
         w->tasks.arr[new_id] = malloc(sizeof(TCB));
         memcpy(w->tasks.arr[new_id], &t, sizeof(TCB));
+        create_stack_frame(w->tasks.arr[new_id]->stack_size, w->tasks.arr[new_id], w->tasks.arr[new_id]->guard_page);
     } else {
         //IMPORTANT!!
         w->tasks.arr[new_id] = NULL;

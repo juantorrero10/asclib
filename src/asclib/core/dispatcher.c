@@ -249,7 +249,7 @@ void* dispatcher(void* arg) {
             continue;
         }
 
-        if (t->status == UNITIALIZED) {
+        if (t->status == UNITIALIZED && !t->stack) {
             // Create frame
             create_stack_frame(t->stack_size, t, t->guard_page);
         }
