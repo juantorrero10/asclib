@@ -163,6 +163,8 @@ async_(__internal_tcp_accept, tcp_listener_t* l) {
 
         // Instant connecction
         if (client_fd >= 0) {
+            int nodelay = 1;
+            setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
             __release_fd(arg(l)->fd);
             task_return(int, client_fd); 
         }
