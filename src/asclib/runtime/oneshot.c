@@ -356,7 +356,7 @@ task_handle_t asc_oneshot_recv(oneshot_rx_t rx, void* buffer) {
     a->caller = GET_FULL_HANDLE();
     
     return __task_create_ex( 
-        (task_entry_t){.fptr = __internal_oneshot_recv, .arg_malloced = 0, .value = (void*)a, .arg_size = sizeof(void*)},
+        (task_entry_t){.fptr = __internal_oneshot_recv, .arg_malloced = 0, .value = (void*)a, .arg_size = 0},
         4096,
         1
     );
@@ -373,7 +373,7 @@ task_handle_t asc_oneshot_send(oneshot_tx_t tx, void* payload) {
     a->caller = GET_FULL_HANDLE();
     
     return __task_create_ex( 
-        (task_entry_t){.fptr = __internal_oneshot_send, .arg_malloced = 0, .value = (void*)a, .arg_size = sizeof(void*)},
+        (task_entry_t){.fptr = __internal_oneshot_send, .arg_malloced = 0, .value = (void*)a, .arg_size = 0},
         4096,
         1
     );

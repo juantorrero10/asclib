@@ -388,7 +388,7 @@ task_handle_t asc_mpsc_send(mpsc_tx_t tx, void* data) {
         .arg_malloced = 0,
         .value = a,
         .n_pages = 0,
-        .arg_size = sizeof(void*)
+        .arg_size = 0
     };
 
     return __task_create_ex(te, 4096, ENABLE_GUARD_PAGE);
@@ -406,7 +406,7 @@ task_handle_t asc_mpsc_recv(mpsc_rx_t rx, void* buff) {
         .arg_malloced = 0,
         .value = a,
         .n_pages = 0,
-        .arg_size = sizeof(void*)
+        .arg_size = 0
     };
 
     return __task_create_ex(te, 4096, ENABLE_GUARD_PAGE);
