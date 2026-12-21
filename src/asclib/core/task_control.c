@@ -550,6 +550,7 @@ void __task_drop_impl(task_handle_t th) {
     switch (t->w_reason)
     {
     case WAIT_TASK:
+        if (hmawait) hm_remove_entry(hmawait, th);
         __task_drop_impl(t->wait_for.task);
         break;
     case WAIT_TIMER:
