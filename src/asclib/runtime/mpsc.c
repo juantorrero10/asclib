@@ -44,7 +44,7 @@
 } while(0)
 
 // Managed by task_mem.c
-extern TLS g_arrlist_t* generation_map;
+extern TLS timer_heap_t* timers;
 
 
 // Opaque types for users
@@ -84,8 +84,7 @@ static void* __internal_mpsc_recv(void* __arg) {
         task_return(chan_err_t, cerr);
     }
 
-    size_t curr = w->tasks.current;
-    TCB* t = w->tasks.arr[curr];
+    tcb_t* t = CURR_TCB(w);
 
     // If channel is empty, block task
     if (chan->count == 0) {
@@ -97,15 +96,16 @@ static void* __internal_mpsc_recv(void* __arg) {
 
 
     // Retrieve the data
-    memcpy(buffer, (uint8_t*)chan->buffer + chan->packet_size * chan->head, chan->packet_size);
+    memcpy(buffer, (u8*)chan->buffer + chan->packet_size * chan->head, chan->packet_size);
     chan->head = (chan->head + 1) % chan->capacity;
     chan->count--;
 
     // Remove one waiter
-    while (chan->tx_waiters->size > 0) {
-        task_handle_t h = u64al_pop_front(chan->tx_waiters);
+    u64 h_val = 0;
+    while (u64_arrlist_pop_front(chan->tx_waiters, &h_val)) {
+        task_handle_t h = (task_handle_t)h_val;
         if (!IS_STALE(h)) {
-            t = w->tasks.arr[LOWER_32(h)];
+            t = TASK_TCB(w, LOWER_32(h));
             t->status = READY;
             t->w_reason = WAIT_NONE;
             break;
@@ -131,19 +131,18 @@ static void* __internal_mpsc_send(void* __arg) {
         task_return(chan_err_t, cerr);
     }
 
-    size_t curr = w->tasks.current;
-    TCB* t = w->tasks.arr[curr];
+    tcb_t* t = CURR_TCB(w);
 
     // Channel is full, wait
     if (chan->count >= chan->capacity) {
-        u64al_append(chan->tx_waiters, GET_FULL_HANDLE());
+        u64_arrlist_append(chan->tx_waiters, GET_FULL_HANDLE());
         t->status = WAITING;
         t->w_reason = WAIT_CHANNEL;
         __task_yield_impl();
     }
 
     //Send data.
-    void* dst = (uint8_t*)chan->buffer + (chan->tail * chan->packet_size);
+    void* dst = (u8*)chan->buffer + (chan->tail * chan->packet_size);
     memcpy(dst, data, chan->packet_size);
 
     // Increase the tail
@@ -152,7 +151,7 @@ static void* __internal_mpsc_send(void* __arg) {
 
     // Wake up consumer
     if (chan->rx_waiter != (task_handle_t)-1 && !IS_STALE(chan->rx_waiter)) {
-        t = w->tasks.arr[LOWER_32(chan->rx_waiter)];
+        t = TASK_TCB(w, LOWER_32(chan->rx_waiter));
         ASSERT_STATUS(t->status, WAITING, chan->rx_waiter, "CHANNELS::mspc_send()");
         t->status = READY;
         t->w_reason = WAIT_NONE;
@@ -179,7 +178,7 @@ mpsc_pair_t mpsc_new(size_t packet_size, size_t max_messages, int __track_closur
     chan->head = 0;
     chan->tail = 0;
     chan->rx_waiter = (task_handle_t)-1;
-    chan->tx_waiters = u64al_alloc(MPSC_PROD_INITAL);
+    chan->tx_waiters = u64_arrlist_alloc(MPSC_PROD_INITAL);
     chan->tx_rc = 0;
     chan->rx_owner = GET_FULL_HANDLE();
     return (mpsc_pair_t)chan;
@@ -237,7 +236,7 @@ mpsc_tx_t mpsc_clone_tx(mpsc_pair_t pair) {
 
 void __mpsc_free(mpsc_t** chan) {
     free((*chan)->buffer);
-    u64al_dealloc(&(*chan)->tx_waiters);
+    u64_arrlist_dealloc(&(*chan)->tx_waiters);
     free((*chan));
     *chan = NULL;
 }
@@ -250,8 +249,8 @@ void mpsc_drop_tx(mpsc_tx_t tx) {
     ASSERT_CONTEXT(w, "CHANNELS::mpsc_drop_tx()");
 
     if (chan->rx_waiter != (task_handle_t)-1 && !IS_STALE(chan->rx_waiter)) {
-        w->tasks.arr[LOWER_32(chan->rx_waiter)]->status = READY;
-        w->tasks.arr[LOWER_32(chan->rx_waiter)]->w_reason = WAIT_NONE;
+        TASK_TCB(w, LOWER_32(chan->rx_waiter))->status = READY;
+        TASK_TCB(w, LOWER_32(chan->rx_waiter))->w_reason = WAIT_NONE;
     }
 
     if (chan->tx_rc == 0 && chan->rx_owner == MPSC_RX_STATE_CLOSED) {
@@ -272,7 +271,7 @@ void mpsc_drop_tx(mpsc_tx_t tx) {
     }
 }
 
-void __mpsc_forcedrop_rx(mpsc_rx_t rx) {
+void __mpsc_forcedrop_rx_impl(mpsc_rx_t rx) {
     mpsc_t* chan = (mpsc_t*)rx;
     
     worker_t* w = tl_worker;
@@ -281,12 +280,13 @@ void __mpsc_forcedrop_rx(mpsc_rx_t rx) {
     
     chan->rx_owner = MPSC_RX_STATE_CLOSED;
 
-    while (chan->tx_waiters->size > 0)
+    u64 th_val = 0;
+    while (u64_arrlist_pop_front(chan->tx_waiters, &th_val))
     {
-        task_handle_t th = u64al_pop_front(chan->tx_waiters);
+        task_handle_t th = (task_handle_t)th_val;
         if (!IS_STALE(th) && TCB_AT(LOWER_32(th))) {
-            w->tasks.arr[LOWER_32(th)]->status = READY;
-            w->tasks.arr[LOWER_32(th)]->w_reason = WAIT_NONE;
+            TASK_TCB(w, LOWER_32(th))->status = READY;
+            TASK_TCB(w, LOWER_32(th))->w_reason = WAIT_NONE;
         }
     }
     
@@ -315,7 +315,7 @@ void mpsc_drop_rx(mpsc_rx_t rx) {
     worker_t* w = tl_worker;
     ASSERT_CONTEXT(w, "CHANNELS::mpsc_drop_rx()");
     ASSERT_OWNER(chan, "CHANNELS::mpsc_drop_rx()");
-    __mpsc_forcedrop_rx(rx);
+    __mpsc_forcedrop_rx_impl(rx);
 }
 
 void mpsc_assert_closed(mpsc_pair_t pair) {
@@ -391,7 +391,7 @@ task_handle_t asc_mpsc_send(mpsc_tx_t tx, void* data) {
         .arg_size = 0
     };
 
-    return __task_create_ex(te, 4096, ENABLE_GUARD_PAGE);
+    return __task_create_ex_impl(te, 4096, ENABLE_GUARD_PAGE);
 }
 
 task_handle_t asc_mpsc_recv(mpsc_rx_t rx, void* buff) {
@@ -409,5 +409,5 @@ task_handle_t asc_mpsc_recv(mpsc_rx_t rx, void* buff) {
         .arg_size = 0
     };
 
-    return __task_create_ex(te, 4096, ENABLE_GUARD_PAGE);
+    return __task_create_ex_impl(te, 4096, ENABLE_GUARD_PAGE);
 }

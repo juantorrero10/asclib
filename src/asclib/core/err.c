@@ -11,9 +11,9 @@
 
 extern TLS fd_map_t* fdh;
 
-static ssize_t get_owner(int fd) {
+static isize get_owner(i32 fd) {
     assert(fdh);
-    return fdh->data[fd];
+    return (isize)fdh->data[fd];
 }
 
 

@@ -60,10 +60,10 @@ typedef struct {
 
 
 // Unsafe versions of drop functions without ownership verification
-void __mpsc_forcedrop_rx(mpsc_rx_t rx);
-void __oneshot_forcedrop_rx(oneshot_rx_t);
-void __oneshot_forcedrop_tx(oneshot_tx_t tx);
-void __release_fd(int fd);
+void __mpsc_forcedrop_rx_impl(mpsc_rx_t rx);
+void __oneshot_forcedrop_rx_impl(oneshot_rx_t);
+void __oneshot_forcedrop_tx_impl(oneshot_tx_t tx);
+void __release_fd_impl(int fd);
 
 // Deallocators
 static inline void __drop_pointer(void* p) {if (p) free(p); }
@@ -88,13 +88,13 @@ static inline void __drop_udpnode(void* p) {
 }
 
 static inline void __drop_fd(void* fd) { if ((int)(uintptr_t)fd >= 0) { close((int)(uintptr_t)fd); }}
-static inline void __drop_oneshot_tx(oneshot_tx_t tx) { if (tx) __oneshot_forcedrop_tx(tx); }
-static inline void __drop_oneshot_rx(oneshot_rx_t rx) { if (rx) __oneshot_forcedrop_rx(rx); }
+static inline void __drop_oneshot_tx(oneshot_tx_t tx) { if (tx) __oneshot_forcedrop_tx_impl(tx); }
+static inline void __drop_oneshot_rx(oneshot_rx_t rx) { if (rx) __oneshot_forcedrop_rx_impl(rx); }
 static inline void __drop_mpsc_tx(mpsc_tx_t tx) { if (tx) mpsc_drop_tx(tx); }
-static inline void __drop_mpsc_rx(mpsc_rx_t rx) { if (rx) __mpsc_forcedrop_rx(rx); }
+static inline void __drop_mpsc_rx(mpsc_rx_t rx) { if (rx) __mpsc_forcedrop_rx_impl(rx); }
 
-// Function for resgistering each cleanup 'dutty'
-void __drop_cleanup_register(object_drop_autocleanup_t oda);
+// Function for registering each cleanup 'duty'
+void __drop_cleanup_register_impl(object_drop_autocleanup_t oda);
 
 
 #define drop_func_of(x) _Generic((x),             \
@@ -116,7 +116,7 @@ void __drop_cleanup_register(object_drop_autocleanup_t oda);
         .drop_ = drop_func_of(_tmp_val),                             \
         .obj = (void*)(uintptr_t)_tmp_val                            \
     };                                                               \
-    __drop_cleanup_register(_oda);                                   \
+    __drop_cleanup_register_impl(_oda);                                   \
     _tmp_val;                                                            \
 })
 
@@ -124,5 +124,5 @@ void __drop_cleanup_register(object_drop_autocleanup_t oda);
 #define drop_task(handle) __task_drop_impl(handle)
 #define drop __task_drop_impl((task_handle_t){ -1 } )
 
-#endif // DEMO_ASCLIB_CLEANUP_H_
+#endif // ASCLIB_CLEANUP_H_
 

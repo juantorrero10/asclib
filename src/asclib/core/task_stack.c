@@ -17,35 +17,30 @@
 #include <task_stack.h>
 #include <collections.h>
 
-// Managed by task_mem.c
-extern TLS g_arrlist_t* generation_map;
-
 // Can alloc an extra guard_page for overflow detection.
 // The guard page allocation is only recommended when allocating a whole page multiple (4kb)
 // This page isn't actually mapped to physical RAM just a 'trap'
-void create_stack_frame(size_t stack_size, TCB* t, uint32_t alloc_guard) {
+void create_stack_frame(usize stack_size, tcb_t* t, u32 alloc_guard) {
 
     if (stack_size == 0) asc_error(PANIC_NO_STACK, "create_stack_frame()", (any_t)0);
     
     if (alloc_guard > 1) alloc_guard = 1;
-    uint8_t* stack_temp = mmap(
+    u8* stack_temp = mmap(
         NULL, stack_size + (alloc_guard * PAGE_SIZE), PROT_NONE, 
         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); 
 
     assert(stack_temp);
 
-    uint8_t* stack = stack_temp + (alloc_guard * PAGE_SIZE);
+    u8* stack = stack_temp + (alloc_guard * PAGE_SIZE);
     mprotect(stack, stack_size, PROT_READ | PROT_WRITE);
 
+    u8* sp = stack + stack_size;
 
-    uint8_t* sp = stack + stack_size;
-
-    
     // Align 16 bytes for ABI
-    sp = (uint8_t*)((uintptr_t)sp & ~0xF);
+    sp = (u8*)((uintptr_t)sp & ~0xF);
 
     if (!t->arg_is_malloced && t->arg != NULL && t->arg_size > 0) {
-        size_t aligned = (t->arg_size + 15) & ~(size_t)15;
+        usize aligned = (t->arg_size + 15) & ~(usize)15;
         sp -= aligned;
         memcpy(sp, t->arg, t->arg_size);
         t->arg = sp;
@@ -68,18 +63,16 @@ void create_stack_frame(size_t stack_size, TCB* t, uint32_t alloc_guard) {
 
     t->stack = stack;
     t->stack_size = stack_size;
-    t->guard_page = alloc_guard;
+    t->guard_page = (i32)alloc_guard;
     t->ctx.rsp = sp;
     t->ctx.rbp = 0;
-    
 }
 
-void dealloc_stack(TCB* t) {
-
+void dealloc_stack(tcb_t* t) {
     assert(t->stack);
 
-    uint8_t* stack_origin = t->stack      - (t->guard_page * PAGE_SIZE);
-    size_t size           = t->stack_size + (t->guard_page * PAGE_SIZE);
+    u8* stack_origin = t->stack - (t->guard_page * PAGE_SIZE);
+    usize size       = t->stack_size + (t->guard_page * PAGE_SIZE);
 
 #ifdef __DEBUG_DEALLOC
     INFO("dealloc (%p - %p) total: %zu", stack_origin, stack_origin + size, size);
@@ -88,8 +81,7 @@ void dealloc_stack(TCB* t) {
     munmap(stack_origin, size);
 }
 
-void sigsegv_stackoverflow(int sigs, siginfo_t* si, void* unused) {
-
+void sigsegv_stackoverflow(i32 sigs, siginfo_t* si, void* unused) {
     (void)unused;
     worker_t* w = tl_worker;
     if (!w) {
@@ -98,7 +90,7 @@ void sigsegv_stackoverflow(int sigs, siginfo_t* si, void* unused) {
         return;
     }
 
-    TCB* t = w->tasks.arr[w->tasks.current];
+    tcb_t* t = CURR_TCB(w);
     uintptr_t fault_addr = (uintptr_t)si->si_addr;
     uintptr_t guard_start = (uintptr_t)t->stack - (t->guard_page * PAGE_SIZE);
     uintptr_t guard_end = (uintptr_t)t->stack;

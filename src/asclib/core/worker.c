@@ -16,61 +16,54 @@
 #include <task_stack.h>
 
 
-worker_t* worker_create(size_t n_tasks, ...) {
+worker_t* worker_create(usize n_tasks, ...) {
     va_list args;
 
     assert(n_tasks > 0);
 
     worker_t* ret = calloc(sizeof(worker_t), 1);
-    TCB** tasklisk = (TCB**)malloc(sizeof(TCB*) * n_tasks);
+    task_registry_init(&ret->tasks, n_tasks);
 
     va_start(args, n_tasks);
 
-    for (size_t i = 0; i < n_tasks; i++)
+    for (usize i = 0; i < n_tasks; i++)
     {
         task_entry_t te = va_arg(args, task_entry_t);
         assert(te.fptr != NULL);
-        tasklisk[i] = malloc(sizeof(TCB));
-        // Minimal required initalization
-        TCB template = (TCB){ 
-            .fptr = te.fptr, 
+        tcb_t* nt = malloc(sizeof(tcb_t));
+        *nt = (tcb_t){
+            .fptr = te.fptr,
             .arg = te.value,
             .arg_size = te.arg_size,
             .arg_is_malloced = te.arg_malloced,
             .cleanup = NULL,
-            .status = UNITIALIZED, 
+            .status = UNITIALIZED,
             .dyn_created = 0,
             .tls = NULL,
             .ctx = { 0 },
             .w_reason = WAIT_NONE,
             .wait_for.fd = -1,
-            .await_group = (size_t)-1,
+            .await_group = (usize)-1,
             .guard_page = 1,
-            .stack_size = te.n_pages * PAGE_SIZE, //No one
+            .stack_size = te.n_pages * PAGE_SIZE,
         };
 
-        memcpy(tasklisk[i], &template, sizeof(TCB));
-        create_stack_frame(tasklisk[i]->stack_size, tasklisk[i], tasklisk[i]->guard_page);
+        task_slot_at(&ret->tasks, i)->tcb = nt;
+        create_stack_frame(nt->stack_size, nt, (u32)nt->guard_page);
     }
     va_end(args);
 
-    //Syncing
+    // Syncing
     pthread_mutex_init(&ret->sync.lock, NULL);
     pthread_cond_init(&ret->sync.cond, NULL);
-    ret->sync.initial_remaining = n_tasks; // Count down from here
+    ret->sync.initial_remaining = n_tasks;
 
-    //Epoll
+    // Epoll
     ret->sync.epoll_fd = epoll_create1(0);
     ASSERT_SYSCALL(ret, ret->sync.epoll_fd == -1, "epoll_create1");
     ret->sync.initial_done = 0;
-    ret->tasks.current = n_tasks - 1; // so that RR will rollback to 0 in first round
     ret->custom_sigsegv_handler = 1;
-    ret->tasks.running = ret->tasks.initial = n_tasks;
-    ret->tasks.capacity = ret->tasks.running;
-    ret->tasks.arr = tasklisk;
     ret->th = 0;
-    
-    
 
     return ret;
 }
@@ -83,44 +76,39 @@ void worker_destroy(worker_t* w) {
         asc_error(PANIC_UNAWAITED_DESTROY, "worker_destroy()", (any_t)0);
     }
 
-    for (size_t i = 0; i < w->tasks.capacity; i++)
+    for (usize i = 0; i < w->tasks.capacity; i++)
     {
-        if (w->tasks.arr[i] == NULL) continue;
+        task_slot_t* slot = task_slot_at(&w->tasks, i);
+        if (!slot || slot->state != SLOT_TCB || !slot->tcb) continue;
+        tcb_t* t = slot->tcb;
         if (i < w->tasks.initial) {
             if (w->returned_array[i] != NULL) {
-                
                 free(w->returned_array[i]);
-                
             }
-            dealloc_stack(w->tasks.arr[i]);
-            
+            dealloc_stack(t);
         }
-        if (w->tasks.arr[i]->cleanup) {
-            // Semi-Automatic cleanup feature
+        if (t->cleanup) {
             __drop_designated_objects(i, w);
-            gal_dealloc(&(w->tasks.arr[i]->cleanup)); 
+            cleanup_arrlist_dealloc(&(t->cleanup));
         }
-        if (w->tasks.arr[i]->tls) {
-            _env_call_destructors(w->tasks.arr[i]);
-            free(w->tasks.arr[i]->tls); 
-        };
-        free(w->tasks.arr[i]);
+        if (t->tls) {
+            _env_call_destructors(t);
+            free(t->tls);
+        }
+        free(t);
     }
     free(w->returned_array);
-    free(w->tasks.arr);
     if (w->custom_sigsegv_handler) free(w->emergency_stack);
     close(w->sync.epoll_fd);
-    // OS deletion of threads is not inmediate after thread returns
-    // It doesn't trigger an error because we are exiting gracefully from thread.
-    // The wait time is very minimal. The OS has to do some cleanup.
     pthread_join(w->th, NULL);
+    task_registry_free(&w->tasks);
     free(w);
 }
 
 void worker_run(worker_t* w, int __disable_custom_sigsegv_handler) {
 
     if (!w) return;
-    if (!w->tasks.running || w->tasks.arr == NULL) return;
+    if (!w->tasks.running || w->tasks.chunks == NULL) return;
     if (__disable_custom_sigsegv_handler) w->custom_sigsegv_handler = 0;
 
     pthread_mutex_lock(&w->sync.lock);
