@@ -8,126 +8,43 @@
 #define __DEBUG
 #include <log.h>
 
-/* ==================== HASH MAP (GENERAL) ==============================0 */
-uu_hash_map* hm_alloc(size_t capacity) {
-    uu_hash_map* ret = NULL;
-    ret = malloc(sizeof(uu_hash_map));
-    ret->map = malloc(capacity * sizeof(uu_hash_entry));
-    ret->occ = malloc(capacity);
-    memset(ret->occ, 0, capacity);
-    ret->capacity = capacity;
-    ret->size = 0;
-    ret->highest_index = 0;
+/* ==================== TYPED COLLECTIONS INSTANCES =========================== */
 
-    return ret;
-}
+make_arraylist_impl(u64, u64_arrlist)
+make_arraylist_impl(object_drop_autocleanup_t, cleanup_arrlist)
+make_hashmap_impl(usize, usize, u64_hashmap)
 
-void hm_dealloc(uu_hash_map** hashmap) {
-    uu_hash_map* hm = *hashmap;
-    if (!hm) return;
-    free(hm->map);
-    free(hm->occ);
-    free(hm);
-    *hashmap = NULL;
-}
+/* ==================== TIMER HEAP ============================================ */
 
-int hm_add_entry(uu_hash_map* hm, size_t k, size_t v) {
-    
-
-    int first_hole = -1;
-
-    // Search if key is present
-    for (size_t i = 0; i < hm->capacity; i++)
-    {
-        if (hm->occ[i] == 0) { 
-            if(first_hole == -1) {
-                first_hole = i; 
-            } 
-            continue; 
-        }
-        if (hm->map[i].k == k) { 
-            return 0; 
-        }
-    }
-
-    // Expand if full
-    if (first_hole == -1) {
-        size_t old_cap = hm->capacity;
-        hm->capacity *= 2;
-
-        hm->map = realloc(hm->map, sizeof(uu_hash_entry) * hm->capacity);
-        hm->occ = realloc(hm->occ, hm->capacity);
-        memset(hm->occ + old_cap, 0, old_cap);
-        first_hole = old_cap;
-    }
-
-    //Copy
-    uu_hash_entry e = { .k = k, .v = v };
-
-    memcpy(hm->map + first_hole, &e, sizeof(uu_hash_entry));
-    hm->occ[first_hole] = 1;
-    if ((size_t)first_hole > hm->highest_index) hm->highest_index = first_hole;
-    hm->size++;
-    return 1;
-}
-
-int hm_remove_entry(uu_hash_map* hm, size_t fd) {
-    int found = -1;
-
-    // Search for key
-    for (size_t i = 0; i < hm->capacity; i++)
-    {
-        if (hm->occ[i] == 0) { continue; }
-        if (hm->map[i].k == fd) { found = i; break;}
-    }
-    if (found == -1) return 0;
-    hm->size--;
-    hm->occ[found] = 0;
-
-    if ((size_t)found >= hm->highest_index && hm->highest_index > 0) hm->highest_index = found - 1;
-
-    return 1;
-}
-
-size_t hm_get_v(uu_hash_map* hm, size_t k) {
-    for (size_t i = 0; i < hm->capacity; i++)
-    {
-        if (hm->occ[i] == 0) continue;
-        if (hm->map[i].k == k) return hm->map[i].v;
-    }
-    return (size_t)-1;
-}
-
-// =========================== TIMER HEAP (specific) ==============================================0
-
-timer_heap_t* heap_alloc(size_t initial_capacity) {
+timer_heap_t* heap_alloc(usize initial_capacity) {
+    usize cap = initial_capacity ? initial_capacity : 4;
     timer_heap_t* ret = malloc(sizeof(timer_heap_t));
-    ret->data = malloc(initial_capacity * sizeof(timeout_t));
-    ret->capacity = initial_capacity;
+    ret->data = malloc(cap * sizeof(timeout_t));
+    ret->capacity = cap;
     ret->size = 0;
     return ret;
 }
 
 void heap_dealloc(timer_heap_t** h) {
+    if (!h || !(*h)) return;
     free((*h)->data);
-    free((*h));
+    free(*h);
     *h = NULL;
 }
 
 timeout_t heap_pop(timer_heap_t* hp) {
     timeout_t root = hp->data[0];
     timeout_t last = hp->data[--hp->size];
-    
-    size_t i = 0;
+
+    usize i = 0;
     while (i * 2 + 1 < hp->size) {
-        size_t child = i * 2 + 1;
-        // Find the smaller child
+        usize child = i * 2 + 1;
         if (child + 1 < hp->size && hp->data[child + 1].timeout < hp->data[child].timeout) {
             child++;
         }
-        
+
         if (last.timeout <= hp->data[child].timeout) break;
-        
+
         hp->data[i] = hp->data[child];
         i = child;
     }
@@ -135,18 +52,17 @@ timeout_t heap_pop(timer_heap_t* hp) {
     return root;
 }
 
-void heap_push(timer_heap_t* hp, size_t task_id, uint64_t timeout) {
+void heap_push(timer_heap_t* hp, usize task_id, u64 timeout) {
     if (hp->size >= hp->capacity) {
         hp->capacity = (hp->capacity == 0) ? 4 : hp->capacity * 2;
         hp->data = realloc(hp->data, sizeof(timeout_t) * hp->capacity);
     }
 
-    size_t i = hp->size++;
+    usize i = hp->size++;
     while (i > 0) {
-        size_t p = (i - 1) / 2;
-        // Compare against the timeout stored in the heap, not the TCB
+        usize p = (i - 1) / 2;
         if (hp->data[p].timeout <= timeout) break;
-        
+
         hp->data[i] = hp->data[p];
         i = p;
     }
@@ -154,148 +70,40 @@ void heap_push(timer_heap_t* hp, size_t task_id, uint64_t timeout) {
     hp->data[i].timeout = timeout;
 }
 
-// -------------------------- u64 arrlist (general) ------------------------------------
-u64_arrlist_t* u64al_alloc(size_t initial_capacity) {
-    u64_arrlist_t*  ret = malloc(sizeof(u64_arrlist_t));
-    ret->data = malloc(sizeof(uint64_t) * initial_capacity);
-    ret->capacity = initial_capacity;
-    ret->size = 0;
-
-    return ret;
-}
-
-void u64al_dealloc(u64_arrlist_t** arr) {
-    if (!(*arr)) return;
-    free((*arr)->data);
-    free((*arr));
-    *arr = NULL;
-}
-
-void u64al_append(u64_arrlist_t* arr, uint64_t entry) {
-    if (arr->size >= arr->capacity) {
-        arr->data = realloc(arr->data, sizeof(uint64_t) * 2 * arr->capacity);
-        arr->capacity *= 2;
-    }
-    arr->data[arr->size++] = entry;
-}
-
-uint64_t u64al_pop(u64_arrlist_t* arr, int _set_zero) {
-    if (arr->size == 0) return (uint64_t)-1;
-    uint64_t ret = arr->data[arr->size-1];
-    if (_set_zero) arr->data[arr->size-1] = 0UL;
-    arr->size--;
-
-    return ret;
-}
-
-uint64_t u64al_pop_front(u64_arrlist_t* arr) {
-    if (arr->size == 0) return (uint64_t)-1;
-    uint64_t ret = arr->data[0];
-
-    if (arr->size > 1) {
-        memmove(arr->data, arr->data + 1, sizeof(uint64_t) * (arr->size - 1));
-    }
-    arr->size--;
-    return ret;
-}
-// ================================== u32 al =================================
-
-g_arrlist_t* gal_alloc(size_t initial_capacity, size_t chunk_size) {
-    g_arrlist_t* ret = malloc(sizeof(g_arrlist_t));
-    ret->data = malloc(chunk_size * initial_capacity);
-    memset(ret->data, 0, chunk_size * initial_capacity);
-    ret->capacity = initial_capacity;
-    ret->chunk_size = chunk_size;
-    ret->size = 0;
-
-    return ret;
-}
-
-void gal_dealloc(g_arrlist_t** arr) {
-    if (!(*arr)) return;
-    free((*arr)->data);
-    free((*arr));
-    *arr = NULL;
-}
-
-void gal_set_at(g_arrlist_t* arr, int n, void* data) {
-    // Cast to char* to ensure the addition is in bytes
-    uint8_t* target = (uint8_t*)arr->data + (n * arr->chunk_size);
-    memcpy(target, data, arr->chunk_size);
-}
-
-void gal_get_at(g_arrlist_t* arr, int n, void* buff) {
-    uint8_t* source = (uint8_t*)arr->data + (n * arr->chunk_size);
-    memcpy(buff, source, arr->chunk_size);
-
-}
-
-void gal_append(g_arrlist_t* arr, void* entry) {
-    if (arr->size >= arr->capacity) {
-        arr->data = realloc(arr->data, arr->chunk_size * 2 * arr->capacity);
-        arr->capacity *= 2;
-    }
-    memcpy((uint8_t*)arr->data + (arr->chunk_size * arr->size++), entry, arr->chunk_size);
-    // You want: (size - 1) * chunk_size
-}
-
-
-
-int gal_cmp_at(g_arrlist_t* arr, int n, void* cmp_to) {
-    uint8_t* target = (uint8_t*)arr->data + (n * arr->chunk_size);
-    int ret =  memcmp(target, cmp_to, arr->chunk_size);
-    return ret;
-}
-
-void gal_trim(g_arrlist_t* arr, int _set_zero) {
-    if (arr->size == 0) return;
-    if (_set_zero) memset((uint8_t*)arr->data + (arr->chunk_size * arr->size - 1), 0, arr->chunk_size);
-    arr->size--;
-}
-
-int gal_pop(g_arrlist_t* arr, void* buffer) {
-    if (arr->size == 0) return 0;
-    memcpy(buffer, (uint8_t*)arr->data + arr->chunk_size * (arr->size - 1), arr->chunk_size);
-    arr->size--;
-    return 1;
-}
-
-///////////////////////////
+/* ==================== DIRECT-INDEXED FD MAP ================================= */
 
 #define MAX(a, b) (((a) >= (b)) ? (a) : (b))
 
-// Initial capacity 3 + task capacity
-fd_map_t* fd_map_alloc() {
+fd_map_t* fd_map_alloc(void) {
     worker_t* w = tl_worker;
-    size_t cap = 3 + w->tasks.capacity;
+    usize cap = 3 + (w ? w->tasks.capacity : 16);
     fd_map_t* ret = malloc(sizeof(fd_map_t));
-    ret->data = malloc(sizeof(task_handle_t) * (cap));
-    ret->occ = malloc(cap);
-    memset(ret->occ, 0, cap);
+    ret->data = malloc(sizeof(task_handle_t) * cap);
+    ret->occ = calloc(cap, sizeof(u8));
     ret->size = 0;
     ret->capacity = cap;
     return ret;
 }
 
 void fdm_free(fd_map_t** fdm) {
-    if (!(*fdm)) return;
+    if (!fdm || !(*fdm)) return;
     free((*fdm)->data);
     free((*fdm)->occ);
-    free((*fdm));
+    free(*fdm);
     *fdm = NULL;
 }
 
-int fdm_add_entry(fd_map_t* fdm, int fd, task_handle_t th) {
-    if ((size_t)fd >= fdm->capacity) {
-        size_t new_cap = MAX((size_t)fd + 1, fdm->capacity * 2);
+i32 fdm_add_entry(fd_map_t* fdm, i32 fd, task_handle_t th) {
+    if (!fdm || fd < 0) return 0;
+    if ((usize)fd >= fdm->capacity) {
+        usize new_cap = MAX((usize)fd + 1, fdm->capacity * 2);
         fdm->data = realloc(fdm->data, sizeof(task_handle_t) * new_cap);
         fdm->occ = realloc(fdm->occ, new_cap);
         memset(fdm->occ + fdm->capacity, 0, new_cap - fdm->capacity);
         fdm->capacity = new_cap;
     }
 
-    if (fdm->data[fd] == th && fdm->occ[fd] == 1) {
-        //Colision
+    if (fdm->occ[fd] == 1 && fdm->data[fd] == th) {
         return 0;
     }
 
@@ -305,11 +113,119 @@ int fdm_add_entry(fd_map_t* fdm, int fd, task_handle_t th) {
     return 1;
 }
 
-inline int fdm_remove_entry(fd_map_t* fdm, int fd) {
-    if (!fdm->occ[fd]) return 0;
+i32 fdm_remove_entry(fd_map_t* fdm, i32 fd) {
+    if (!fdm || fd < 0 || (usize)fd >= fdm->capacity || !fdm->occ[fd]) return 0;
     fdm->occ[fd] = 0;
     fdm->size--;
     return 1;
 }
 
-inline int fdm_contains(fd_map_t* fdm, int fd) { return (fdm->occ[fd] == 1); }
+i32 fdm_contains(const fd_map_t* fdm, i32 fd) {
+    if (!fdm || fd < 0 || (usize)fd >= fdm->capacity) return 0;
+    return fdm->occ[fd] == 1;
+}
+
+/* ==================== PAGED TASK REGISTRY =================================== */
+
+static void task_registry_add_chunk(task_registry_t* reg) {
+    if (reg->num_chunks >= reg->chunks_cap) {
+        usize new_cap = reg->chunks_cap ? reg->chunks_cap * 2 : 4;
+        reg->chunks = realloc(reg->chunks, sizeof(task_slot_t*) * new_cap);
+        reg->chunks_cap = new_cap;
+    }
+
+    usize base_idx = reg->num_chunks * TASK_CHUNK_SIZE;
+    task_slot_t* chunk = calloc(TASK_CHUNK_SIZE, sizeof(task_slot_t));
+    reg->chunks[reg->num_chunks++] = chunk;
+    reg->capacity += TASK_CHUNK_SIZE;
+
+    // Link new slots into the free-list in reverse order so low IDs pop first
+    for (usize i = TASK_CHUNK_SIZE; i > 0; i--) {
+        u32 slot_idx = (u32)(base_idx + i - 1);
+        chunk[i - 1].gen = 0;
+        chunk[i - 1].state = SLOT_EMPTY;
+        chunk[i - 1].next_free = reg->free_head;
+        reg->free_head = slot_idx;
+    }
+}
+
+void task_registry_init(task_registry_t* reg, usize initial_tasks) {
+    reg->chunks = NULL;
+    reg->num_chunks = 0;
+    reg->chunks_cap = 0;
+    reg->capacity = 0;
+    reg->free_head = TASK_FREE_NONE;
+    reg->initial = initial_tasks;
+    reg->running = initial_tasks;
+    reg->current = initial_tasks ? (initial_tasks - 1) : 0;
+
+    usize needed_chunks = (initial_tasks + TASK_CHUNK_SIZE - 1) / TASK_CHUNK_SIZE;
+    if (needed_chunks == 0) needed_chunks = 1;
+
+    reg->chunks_cap = needed_chunks > 4 ? needed_chunks : 4;
+    reg->chunks = malloc(sizeof(task_slot_t*) * reg->chunks_cap);
+
+    for (usize c = 0; c < needed_chunks; c++) {
+        reg->chunks[c] = calloc(TASK_CHUNK_SIZE, sizeof(task_slot_t));
+        reg->num_chunks++;
+        reg->capacity += TASK_CHUNK_SIZE;
+    }
+
+    for (usize i = 0; i < initial_tasks; i++) {
+        task_slot_t* slot = &reg->chunks[i >> TASK_CHUNK_SHIFT][i & TASK_CHUNK_MASK];
+        slot->state = SLOT_TCB;
+        slot->gen = 1;
+        slot->tcb = NULL;
+    }
+
+    for (usize i = reg->capacity; i > initial_tasks; i--) {
+        u32 idx = (u32)(i - 1);
+        task_slot_t* slot = &reg->chunks[idx >> TASK_CHUNK_SHIFT][idx & TASK_CHUNK_MASK];
+        slot->state = SLOT_EMPTY;
+        slot->gen = 0;
+        slot->next_free = reg->free_head;
+        reg->free_head = idx;
+    }
+}
+
+void task_registry_free(task_registry_t* reg) {
+    if (!reg || !reg->chunks) return;
+    for (usize c = 0; c < reg->num_chunks; c++) {
+        free(reg->chunks[c]);
+    }
+    free(reg->chunks);
+    reg->chunks = NULL;
+    reg->num_chunks = 0;
+    reg->chunks_cap = 0;
+    reg->capacity = 0;
+    reg->free_head = TASK_FREE_NONE;
+}
+
+u32 task_registry_alloc_slot(task_registry_t* reg, i32 is_virtual, u32* out_gen) {
+    if (reg->free_head == TASK_FREE_NONE) {
+        task_registry_add_chunk(reg);
+    }
+
+    u32 id = reg->free_head;
+    task_slot_t* slot = task_slot_at(reg, id);
+    reg->free_head = slot->next_free;
+
+    if (slot->gen == 0) {
+        slot->gen = 1;
+    } else if (!is_virtual) {
+        slot->gen++;
+    }
+
+    slot->tcb = NULL;
+    slot->state = SLOT_TCB;
+    if (out_gen) *out_gen = slot->gen;
+    return id;
+}
+
+void task_registry_free_slot(task_registry_t* reg, u32 id) {
+    task_slot_t* slot = task_slot_at(reg, id);
+    if (!slot) return;
+    slot->state = SLOT_EMPTY;
+    slot->next_free = reg->free_head;
+    reg->free_head = id;
+}

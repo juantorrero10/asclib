@@ -6,49 +6,49 @@
 
 #include "core.h"
 
-uint64_t _env_new_tls_key(size_t sz, void(*destructor)(void*));
-void _env_local_get(uint64_t key, void* buffer);
-void _env_local_set(uint64_t key, void* val);
+u64 __env_new_tls_key_impl(usize sz, void(*destructor)(void*));
+void __env_local_get_impl(u64 key, void* buffer);
+void __env_local_set_impl(u64 key, void* val);
 
 #define ENV_DECLARE(type, name) \
-    static uint64_t __tls_idx_##name = -1; \
+    static u64 __tls_idx_##name = -1; \
     __attribute__((constructor)) void __init_tls_##name() { \
-        __tls_idx_##name = _env_new_tls_key(sizeof(type), NULL); \
+        __tls_idx_##name = __env_new_tls_key_impl(sizeof(type), NULL); \
     } \
     static inline type ENVGET_##name() { \
-        type __tmp; _env_local_get(__tls_idx_##name, &__tmp);\
+        type __tmp; __env_local_get_impl(__tls_idx_##name, &__tmp);\
         return __tmp; \
     } \
     static inline void ENVSET_##name(type val) { \
         type __temp = val;\
-        _env_local_set(__tls_idx_##name, (void*)&__temp); \
+        __env_local_set_impl(__tls_idx_##name, (void*)&__temp); \
     }
 
 #define ENV_DECLARE_DYN(type_deref, name, destructor) \
-    static uint64_t __tls_idx_##name = -1; \
+    static u64 __tls_idx_##name = -1; \
     __attribute__((constructor)) void __init_tls_##name() { \
-        __tls_idx_##name = _env_new_tls_key(sizeof(type_deref*), destructor); \
+        __tls_idx_##name = __env_new_tls_key_impl(sizeof(type_deref*), destructor); \
     } \
     static inline type_deref* ENVGET_##name() { \
-        type_deref* __tmp; _env_local_get(__tls_idx_##name, &__tmp);\
+        type_deref* __tmp; __env_local_get_impl(__tls_idx_##name, &__tmp);\
         return __tmp; \
     } \
     static inline void ENVSET_##name(type_deref* val) { \
         type_deref* __temp = val;\
-        _env_local_set(__tls_idx_##name, (void*)&__temp); \
+        __env_local_set_impl(__tls_idx_##name, (void*)&__temp); \
     }\
     static inline void ENVSET_##name##_DEREF(type_deref val) {\
-        type_deref* __tmp; _env_local_get(__tls_idx_##name, &__tmp);\
+        type_deref* __tmp; __env_local_get_impl(__tls_idx_##name, &__tmp);\
         *__tmp = val;\
     }
 
 #define ENV_DECLARE_NOSET(type, name) \
-    static uint64_t __tls_idx_##name = -1; \
+    static u64 __tls_idx_##name = -1; \
     __attribute__((constructor)) void __init_tls_##name() { \
-        __tls_idx_##name = _env_new_tls_key(sizeof(type), NULL); \
+        __tls_idx_##name = __env_new_tls_key_impl(sizeof(type), NULL); \
     } \
     static inline type ENVGET_##name() { \
-        type __tmp; _env_local_get(__tls_idx_##name, &__tmp);\
+        type __tmp; __env_local_get_impl(__tls_idx_##name, &__tmp);\
         return __tmp; \
     } \
     

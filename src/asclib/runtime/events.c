@@ -25,9 +25,6 @@
 
 #include <log.h>
 
-extern TLS g_arrlist_t* generation_map;
-
-
 #define ENABLE_GUARD_PAGE 1
 
 TLS timer_heap_t* timers = NULL;
@@ -40,13 +37,12 @@ uint64_t get_time_ms() {
 
 // Set wake up timer and return to dispatcher
 void* __internal_async_sleep(void* __arg) {
-    uint64_t ms = ((uint64_t)__arg);
-
+    u64 ms = ((u64)__arg);
 
     assert(timers);
 
     worker_t* w = tl_worker;
-    TCB* t = w->tasks.arr[w->tasks.current];
+    tcb_t* t = CURR_TCB(w);
 
     t->wait_for.timestamp = get_time_ms() + ms;
     t->status = WAITING;
@@ -59,12 +55,7 @@ void* __internal_async_sleep(void* __arg) {
     return NULL;
 }
 
-/**
- * @brief create non-blocking sleep task
- * @param ms Milliseconds to-sleep
- * @note use await() to block current task until time its over
- */
-task_handle_t asc_sleep(uint64_t ms) {
+task_handle_t asc_sleep(u64 ms) {
     if (ms == 0) return -1;
 
     task_entry_t te = {
@@ -75,15 +66,10 @@ task_handle_t asc_sleep(uint64_t ms) {
         .arg_malloced = 0
     };
     
-    // Create concurrent task, without page guard and tiny stack.
-    return __task_create_ex(te, 4096, ENABLE_GUARD_PAGE);
-    
+    return __task_create_ex_impl(te, 4096, ENABLE_GUARD_PAGE);
 }
 
-
-
-void try_wake_up(TCB* candidate) {
-
+void try_wake_up(tcb_t* candidate) {
     if (candidate->w_reason == WAIT_TIMER && get_time_ms() >= candidate->wait_for.timestamp) {
         candidate->wait_for.timestamp = 0;
         candidate->w_reason = WAIT_NONE;
@@ -91,24 +77,21 @@ void try_wake_up(TCB* candidate) {
     }
 }
 
-
-
 #define MAX_RECURSION_LVL 10
 
-static inline int __is_dir(const char* path) {
+static inline i32 __is_dir(const char* path) {
     struct stat st;
     if (stat(path, &st) != 0) return 0;
     return S_ISDIR(st.st_mode);
 }
 
-static void __watch_file(int ifd, u64_arrlist_t* wds, char* path, int recursive, int rec_lvl, uint32_t mask) {
-    u64al_append(wds, (uint64_t)inotify_add_watch(ifd, path, mask));   
+static void __watch_file(i32 ifd, u64_arrlist_t* wds, char* path, i32 recursive, i32 rec_lvl, u32 mask) {
+    u64_arrlist_append(wds, (u64)inotify_add_watch(ifd, path, mask));
     if (recursive && rec_lvl < MAX_RECURSION_LVL) {
         DIR* d = opendir(path);
         if (!d) return;
         struct dirent* entry;
         while ((entry = readdir(d)) != NULL) {
-            // skill ./. and ./..
             if (!strcmp(".", entry->d_name) || !strcmp("..", entry->d_name)) continue;
 
             char _path[PATH_MAX];
@@ -118,57 +101,48 @@ static void __watch_file(int ifd, u64_arrlist_t* wds, char* path, int recursive,
             }
         }
         closedir(d);
-        
     }
 }
 
-
-
-async(__internal_inotify, char** _files; char** ofc; int r; uint32_t mask) {
+async(__internal_inotify, char** _files; char** ofc; i32 r; u32 mask) {
     char** files = arg(_files);
-    char** ofc = arg(ofc); // Optional output file that changed
-    int recursive = arg(r);
+    char** ofc = arg(ofc);
+    i32 recursive = arg(r);
     worker_t* w = tl_worker;
 
-
-    if (!files || !*files) task_return(int, -1);
-    int ifd = inotify_init1(IN_NONBLOCK);
-    size_t amnt = 0;
+    if (!files || !*files) task_return(i32, -1);
+    i32 ifd = inotify_init1(IN_NONBLOCK);
+    usize amnt = 0;
     char* ptr = (char*)files;
-    int ret = 0;
-    // Get the size
-    while(*files) {
+    i32 ret = 0;
+    while (*files) {
         files++;
         amnt++;
     }
     files = (char**)ptr;
 
-    // Add to watch
-    u64_arrlist_t* wds = u64al_alloc(amnt);
+    u64_arrlist_t* wds = u64_arrlist_alloc(amnt);
     clean_on_drop((void*)wds->data);
     clean_on_drop((void*)wds);
-    for (size_t i = 0; i < amnt; i++)
+    for (usize i = 0; i < amnt; i++)
     {
         __watch_file(ifd, wds, files[i], recursive, 0, arg(mask));
     }
-    
 
-    // Read loop
     char buffer[4096] __attribute__ ((aligned(__alignof__(struct inotify_event))));
     __claim_fd(ifd, w->tasks.current, EPOLLIN);
-    for(;;) {
-        ssize_t sz = read(ifd, buffer, 4096);
+    for (;;) {
+        isize sz = read(ifd, buffer, 4096);
         
-        // File changed.
         if (sz >= 0) {
-            __release_fd(ifd);
+            __release_fd_impl(ifd);
             if (!ofc) goto __exit;
             ptr = buffer;
             while (ptr < buffer + sz) {
                 struct inotify_event* event = (struct inotify_event*)ptr;
-                for (size_t i = 0; i < wds->size; i++)
+                for (usize i = 0; i < wds->size; i++)
                 {
-                    if (event->wd == (int)wds->data[i]) {
+                    if (event->wd == (i32)wds->data[i]) {
                         if (event->len > 0) {
                             char buffer_path[PATH_MAX];
                             snprintf(buffer_path, PATH_MAX, "%s/%s", files[i], event->name);
@@ -182,16 +156,12 @@ async(__internal_inotify, char** _files; char** ofc; int r; uint32_t mask) {
                 ptr += sizeof(struct inotify_event) + event->len;
             }
         }
-
-        // Nothing yet.
         else if (errno == EAGAIN || errno == EWOULDBLOCK) {
             __task_wait_on_fd(ifd);
             continue;
         }
-
-        // Error
         else {
-            __release_fd(ifd);
+            __release_fd_impl(ifd);
             ret = -1;
             goto __exit;
         }

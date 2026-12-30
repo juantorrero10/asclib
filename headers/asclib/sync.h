@@ -93,4 +93,4 @@ typedef enum {
 } chan_err_t;
 
 
-#endif // DEMO_ASCLIB_SYNC_H_
+#endif // ASCLIB_SYNC_H_

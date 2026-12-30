@@ -1,12 +1,12 @@
-#ifndef SLEEP_H_
-#define SLEEP_H_
+#ifndef ASCLIB_RUNTIME_H_
+#define ASCLIB_RUNTIME_H_
 
 #include <defs.h>
 
-void try_wake_up(TCB* candidate);
-uint64_t get_time_ms();
+void try_wake_up(tcb_t* candidate);
+u64 get_time_ms(void);
 
-void __claim_fd(int fd, size_t task, uint32_t events);
-void __release_fd(int fd);
+void __claim_fd(i32 fd, usize task, u32 events);
+void __release_fd_impl(i32 fd);
 
-#endif // SLEEP_H_
+#endif // ASCLIB_RUNTIME_H_

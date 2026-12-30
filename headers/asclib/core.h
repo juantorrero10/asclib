@@ -3,34 +3,56 @@
 
 #include <stdlib.h>
 #include <stdint.h>
+#include <sys/types.h>
 
-/* #define __ASCLIB_COUNT_ARGS(...) __ASCLIB_COUNT_ARGS_IMPL(__VA_ARGS__, 8, 7, 6, 5, 4, 3, 2, 1, 0)
-#define __ASCLIB_COUNT_ARGS_IMPL(_1, _2, _3, _4, _5, _6, _7, _8, N, ...) N */
+#ifndef ASCLIB_PRIMITIVES_DEFINED_
+#define ASCLIB_PRIMITIVES_DEFINED_
+#ifndef _WIN32
+typedef signed char        i8;
+typedef short              i16;
+typedef int                i32;
+typedef long               i64;
+typedef unsigned char      u8;
+typedef unsigned short     u16;
+typedef unsigned int       u32;
+typedef unsigned long      u64;
+#else
+typedef signed char        i8;
+typedef short              i16;
+typedef int                i32;
+typedef long long          i64;
+typedef unsigned char      u8;
+typedef unsigned short     u16;
+typedef unsigned int       u32;
+typedef unsigned long long u64;
+#endif
+typedef size_t  usize;
+typedef ssize_t isize;
+#endif // ASCLIB_PRIMITIVES_DEFINED_
 
-typedef struct _Task_Ctx_Block worker_t;
+typedef struct _thread_worker worker_t;
 typedef void* task_result_t;
-typedef struct _AL_TH_ { size_t val; } task_handle_t;
+typedef struct _al_th { usize val; } task_handle_t;
 
-struct _ASCLIB_Opaque_ { void* __reserved; }; 
+struct _asclib_opaque { void* __reserved; };
 
-
-typedef struct _Task_Entry_ {
+typedef struct _task_entry {
     void* (*fptr)(void*);
-    size_t arg_size;
+    usize arg_size;
     void* value;
-    size_t n_pages;
-    int arg_malloced;
-} task__arg__constructor;
+    usize n_pages;
+    i32 arg_malloced;
+} task_entry_t;
 
-typedef struct _Await_Any_Result {
+typedef struct _await_any_result {
     void* winner_return;
-    uint8_t winner_inline[16];
-    int winner_is_inline;
+    u8 winner_inline[16];
+    i32 winner_is_inline;
     task_handle_t winner;
-    size_t winner_idx;
+    usize winner_idx;
     task_handle_t* losers;
-    size_t num_losers;
-    int some;
+    usize num_losers;
+    i32 some;
 
     /** @attention Unsafe method!!!!.
      * This methods is only guaranteed to work if called inmidiately after await_any()
@@ -38,18 +60,18 @@ typedef struct _Await_Any_Result {
      * Dropping implies that alloced heap memory gets leaked if its not freed before dropping.
      */ 
     void* (*select)(void);
-    // Same as select but we keep the any_result
-    struct _Await_Any_Result (*cut_losers)(void);
-} any_result;
+    // Same as select but we keep the any_result_t
+    struct _await_any_result (*cut_losers)(void);
+} any_result_t;
 
-typedef struct _Await_All_Result {
+typedef struct _await_all_result {
     void** returns;
-    size_t amount;
+    usize amount;
     void (*none)(void);
-    void* (*get)(size_t);
-} all_result;
+    void* (*get)(usize);
+} all_result_t;
 
-typedef struct _CleanUP_Routine {
+typedef struct _cleanup_routine {
     void* __ctx;
     void (*cleanup)(void*);
 } cleanup_routine_t;
@@ -75,7 +97,7 @@ typedef struct _CleanUP_Routine {
     };                                                              \
                                                                     \
                                                                     \
-    (task__arg__constructor){                                       \
+    (task_entry_t){                                                 \
         .fptr = task_function,                                      \
         .value = __packet,                                          \
         .arg_size = sizeof(__ASCLIB__##task_function##__ARGDECL),   \
@@ -93,8 +115,7 @@ typedef struct _CleanUP_Routine {
         __VA_ARGS__                                                 \
     };                                                              \
                                                                     \
-                                                                    \
-    (task__arg__constructor){                                       \
+    (task_entry_t){                                                 \
         .fptr = task_function,                                      \
         .value = __packet,                                          \
         .arg_size = sizeof(__ASCLIB__##task_function##__ARGDECL),   \
@@ -106,17 +127,16 @@ typedef struct _CleanUP_Routine {
 // Recover the return value of one of the initial tasks
 #define task_recover_from_worker(result_arr, index, type) *((type*)result_arr[index])
 
-// TASK CREATION AND CONTEOL
+// TASK CREATION AND CONTROL
 
-
-void __task_yield_impl();
+void __task_yield_impl(void);
 void task_detach(task_handle_t t);
-void* __task_alloc_ret_val(size_t s, void* src);
-void* __task_await_impl(task_handle_t th, int expect);
-void __task_await_ret_impl(task_handle_t th, void* out_buf, size_t out_size);
-any_result __task_await_any_impl(task_handle_t* handles, size_t count);
-all_result __task_await_all_impl(task_handle_t* handles, size_t num_task);
-task_handle_t __task_create(task__arg__constructor te);
+void* __task_alloc_ret_val_impl(usize s, void* src);
+void* __task_await_impl(task_handle_t th, i32 expect);
+void __task_await_ret_impl(task_handle_t th, void* out_buf, usize out_size);
+any_result_t __task_await_any_impl(task_handle_t* handles, usize count);
+all_result_t __task_await_all_impl(task_handle_t* handles, usize num_task);
+task_handle_t __task_create_impl(task_entry_t te);
 void __task_drop_impl(task_handle_t th);
 
 
@@ -162,7 +182,7 @@ void __task_drop_impl(task_handle_t th);
 #define end_return(type, var) \
     do { \
         type __temp = var; \
-        return __task_alloc_ret_val(sizeof(type), &__temp); \
+        return __task_alloc_ret_val_impl(sizeof(type), &__temp); \
     } while(0); }
 
 // Return nothing
@@ -174,7 +194,7 @@ void __task_drop_impl(task_handle_t th);
 #define task_return(type, var) \
     do { \
         type __temp = var; \
-        return __task_alloc_ret_val(sizeof(type), &__temp); \
+        return __task_alloc_ret_val_impl(sizeof(type), &__temp); \
     } while(0);
 
 // Return nothing
@@ -220,7 +240,7 @@ void __task_drop_impl(task_handle_t th);
 
 #define any_some_or(type, res, fallback)        \
     ({                                            \
-        any_result _r = (res);                    \
+        any_result_t _r = (res);                  \
         type _val = (type){0};                    \
         if (!_r.some) {                           \
             fallback;                             \
@@ -233,7 +253,7 @@ void __task_drop_impl(task_handle_t th);
 
 #define any_expect_winner_or(returned_type, expected_idx, await_any_block, fallback)        \
     ({                                                              \
-        any_result _r = (await_any_block);                          \
+        any_result_t _r = (await_any_block);                        \
         returned_type _val = (returned_type){0};                    \
         if ((_r.winner_idx) != (expected_idx)) {                    \
             fallback;                                               \
@@ -258,8 +278,8 @@ void __task_drop_impl(task_handle_t th);
  */
 #define task_spawn(name, ...) ({ \
     __ASCLIB__##name##__ARGDECL _a = (__ASCLIB__##name##__ARGDECL){ __VA_ARGS__ }; \
-    task__arg__constructor _te = { .fptr = name, .value = &_a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = TASK_DEFAULT_PAGES , .arg_malloced = 0}; \
-    __task_create(_te); \
+    task_entry_t _te = { .fptr = name, .value = &_a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = TASK_DEFAULT_PAGES , .arg_malloced = 0}; \
+    __task_create_impl(_te); \
 })
 
 /**
@@ -269,8 +289,8 @@ void __task_drop_impl(task_handle_t th);
  */
 #define task_spawn_ex(name, stack_pages, ...) ({ \
     __ASCLIB__##name##__ARGDECL _a = (__ASCLIB__##name##__ARGDECL){ __VA_ARGS__ }; \
-    task__arg__constructor _te = { .fptr = name, .value = &_a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = stack_pages , .arg_malloced = 0}; \
-    __task_create(_te); \
+    task_entry_t _te = { .fptr = name, .value = &_a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = stack_pages , .arg_malloced = 0}; \
+    __task_create_impl(_te); \
 })
 
 /**

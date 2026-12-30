@@ -1,99 +1,89 @@
-#ifndef TASKS_TASK_CONTROL_H_
-#define TASKS_TASK_CONTROL_H_
+#ifndef ASCLIB_TASK_CONTROL_H_
+#define ASCLIB_TASK_CONTROL_H_
 
-#include <stdint.h>
+#include <collections.h>
 
-void __task_yield_impl();
-void __task_wait_on_fd(int fd);
-void __hm_await_free();
-
+void __task_yield_impl(void);
+void __task_wait_on_fd(i32 fd);
+void __hm_await_free(void);
 
 __attribute__((noreturn))
 void task_trampoline(void);
 
-
-
-
-
-typedef size_t task_handle_t;
-
-typedef struct _Await_Any_Result {
+typedef struct _await_any_result {
     void* winner_return;
-    uint8_t winner_inline[16];
-    int winner_is_inline;
+    u8 winner_inline[16];
+    i32 winner_is_inline;
     task_handle_t winner;
-    size_t winner_idx;
+    usize winner_idx;
     task_handle_t* losers;
-    size_t num_losers;
-    int some;
+    usize num_losers;
+    i32 some;
     void* (*select)(void);
-    struct _Await_Any_Result (*cut_losers)(void);
-} any_result;
+    struct _await_any_result (*cut_losers)(void);
+} any_result_t;
 
-typedef struct _Await_All_Result {
+typedef struct _await_all_result {
     void** returns;
-    size_t amount;
+    usize amount;
     void (*none)(void);
-    void* (*get)(size_t);
-} all_result;
+    void* (*get)(usize);
+} all_result_t;
 
-#define STATUS_OF(id) tl_worker->tasks.arr[id]->status
-#define IS_WAITING_FOR(w, id, id2) w->tasks.arr[id]->w_reason == WAIT_TASK && w->tasks.arr[id]->wait_for.task == id2
-#define W_REASON(id) tl_worker->tasks.arr[id]->w_reason
+#define TASK_SLOT(w, id) task_slot_at(&(w)->tasks, (id))
+#define TASK_TCB(w, id)  (TASK_SLOT((w), (id))->tcb)
+#define CURR_TCB(w)      TASK_TCB((w), (w)->tasks.current)
 
-#define EMPTY_STATE 0
-#define TCB_STATE 1
-#define VIRTUAL_RACE 2
-#define VIRTUAL_JOINED 3
+#define STATUS_OF(id) TASK_TCB(tl_worker, (id))->status
+#define IS_WAITING_FOR(w, id, id2) (TASK_TCB((w), (id))->w_reason == WAIT_TASK && TASK_TCB((w), (id))->wait_for.task == (id2))
+#define W_REASON(id) TASK_TCB(tl_worker, (id))->w_reason
 
-#define NOTHING_AT(id) (_get_tcbstate_at(id) == (uint8_t)0)
+#define NOTHING_AT(id) (TASK_SLOT(tl_worker, (id)) == NULL || TASK_SLOT(tl_worker, (id))->state == SLOT_EMPTY)
+#define TCB_AT(id)     (TASK_SLOT(tl_worker, (id)) != NULL && TASK_SLOT(tl_worker, (id))->state == SLOT_TCB)
+#define IS_VIRTUAL(id) (TASK_SLOT(tl_worker, (id)) != NULL && TASK_SLOT(tl_worker, (id))->state > SLOT_TCB)
 
-#define TCB_AT(id) (_get_tcbstate_at(id) == (uint8_t)1)
+#define SET_VIRTUAL_RACE(id)    (TASK_SLOT(tl_worker, (id))->state = SLOT_VIRTUAL_RACE)
+#define SET_VIRTUAL_JOINED(id)  (TASK_SLOT(tl_worker, (id))->state = SLOT_VIRTUAL_JOINED)
+#define IS_RACE(id)             (TASK_SLOT(tl_worker, (id)) != NULL && TASK_SLOT(tl_worker, (id))->state == SLOT_VIRTUAL_RACE)
+#define IS_JOINED(id)           (TASK_SLOT(tl_worker, (id)) != NULL && TASK_SLOT(tl_worker, (id))->state == SLOT_VIRTUAL_JOINED)
 
-#define IS_VIRTUAL(id) (_get_tcbstate_at(id) > (uint8_t)1)
-
-#define SET_VIRTUAL_RACE(id)    (_set_tcbstate_at(id, (uint8_t)2))
-#define SET_VIRTUAL_JOINED(id)  (_set_tcbstate_at(id, (uint8_t)3))
-#define IS_RACE(id)             (_get_tcbstate_at(id) == (uint8_t)2)
-#define IS_JOINED(id)           (_get_tcbstate_at(id) == (uint8_t)3)
-
-#define SEPARATE_ID_GEN(handle, dst_id, dst_gen) do {\
-    *dst_gen = (handle & (0xFFFFFFFFUL << 32)) >> 32;\
-    *dst_id = (handle & 0xFFFFFFFF);\
-} while(0)
-
-#define ASSERT_CONTEXT(worker, fn) do {\
-    if (!worker) asc_error(PANIC_CONTEXT_VIOLATION, fn, (any_t)0); \
+#define SEPARATE_ID_GEN(handle, dst_id, dst_gen) do { \
+    *(dst_gen) = (u32)(((handle) >> 32) & 0xFFFFFFFFu); \
+    *(dst_id)  = ((handle) & 0xFFFFFFFFu); \
 } while (0)
 
-#define LOWER_32(n) (n & 0xFFFFFFFF)
-
-#define ASSERT_VALID_HANDLE(worker, id, gen_map, gen) do {\
-    if (id == worker->tasks.current) asc_error(PANIC_AWAIT_SELF, "await()", (any_t)((uint64_t)gen << 32 | id));\
-    else if ( (gal_cmp_at(gen_map, (int)id, &gen) != 0)) {\
-        asc_error(WARN_STALE_HANDLE, "await", (any_t) ((uint64_t)gen << 32 | id));\
-    } else if ((size_t)id >= worker->tasks.capacity || NOTHING_AT(id)) {\
-        asc_error(PANIC_AWAIT_INVALID_ID, "await", (any_t)((uint64_t)gen << 32 | id)); \
-    }\
+#define ASSERT_CONTEXT(worker, fn) do { \
+    if (!(worker)) asc_error(PANIC_CONTEXT_VIOLATION, (fn), (any_t)0); \
 } while (0)
 
-#define GET_FULL_HANDLE() ({\
-    uint32_t temp;\
-    gal_get_at(generation_map, w->tasks.current, &temp);\
-    (uint64_t)temp << 32 | w->tasks.current;\
+#define LOWER_32(n) ((n) & 0xFFFFFFFFu)
+
+#define ASSERT_VALID_HANDLE(worker, id, _expected_gen) do { \
+    u32 __egen = (_expected_gen); \
+    if ((id) == (worker)->tasks.current) asc_error(PANIC_AWAIT_SELF, "await()", (any_t)(((u64)__egen << 32) | (id))); \
+    else { \
+        task_slot_t* __slot = TASK_SLOT((worker), (id)); \
+        if (!__slot || __slot->state == SLOT_EMPTY) { \
+            asc_error(PANIC_AWAIT_INVALID_ID, "await", (any_t)(((u64)__egen << 32) | (id))); \
+        } else if (__slot->gen != __egen) { \
+            asc_error(WARN_STALE_HANDLE, "await", (any_t)(((u64)__egen << 32) | (id))); \
+        } \
+    } \
+} while (0)
+
+#define GET_FULL_HANDLE() ({ \
+    task_slot_t* __slot = TASK_SLOT(w, w->tasks.current); \
+    ((u64)__slot->gen << 32) | (u32)w->tasks.current; \
 })
 
-#define IS_STALE(th1) ({\
-    size_t index = LOWER_32(th1);\
-    uint32_t buff = 0;\
-    gal_get_at(generation_map, index, &buff);\
-    (th1 >> 32) != buff;\
+#define IS_STALE(th1) ({ \
+    task_slot_t* __slot = TASK_SLOT(tl_worker, LOWER_32(th1)); \
+    (!__slot || ((u32)((th1) >> 32) != __slot->gen)); \
 })
 
-#define HANDLE_IGNORE (size_t)-1
+#define HANDLE_IGNORE ((usize)-1)
 
-void* __task_alloc_ret_val(size_t s, void* v);
-void __task_await_ret_impl(task_handle_t th, void* out_buf, size_t out_size);
+void* __task_alloc_ret_val_impl(usize s, void* v);
+void __task_await_ret_impl(task_handle_t th, void* out_buf, usize out_size);
 
-
-#endif // TASKS_TASK_CONTROL_H_
+#endif // ASCLIB_TASK_CONTROL_H_

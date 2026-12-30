@@ -112,7 +112,7 @@ async_(__internal_tcp_connect, uint8_t* ip_addr; uint16_t port) {
     // Connection stablished
     if (st >= 0) {
 __connection_success:
-        __release_fd(fd);
+        __release_fd_impl(fd);
         tcp_client_t* tcp = malloc(sizeof(tcp_client_t));
         tcp->fd = fd;
         tcp->server_port = port;
@@ -126,7 +126,7 @@ __connection_success:
         socklen_t sl = sizeof(st);
         if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &st, &sl) < 0 || st != 0) {
             if (st != 0) errno = st;
-            __release_fd(fd);
+            __release_fd_impl(fd);
             goto __clean_fail;
         } else {
             goto __connection_success;
@@ -134,7 +134,7 @@ __connection_success:
     }
 
     else {
-        __release_fd(fd);
+        __release_fd_impl(fd);
         goto __clean_fail;
     }
 
@@ -165,7 +165,7 @@ async_(__internal_tcp_accept, tcp_listener_t* l) {
         if (client_fd >= 0) {
             int nodelay = 1;
             setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
-            __release_fd(arg(l)->fd);
+            __release_fd_impl(arg(l)->fd);
             task_return(int, client_fd); 
         }
 
@@ -176,7 +176,7 @@ async_(__internal_tcp_accept, tcp_listener_t* l) {
             continue;
         }
 
-        __release_fd(arg(l)->fd);
+        __release_fd_impl(arg(l)->fd);
         task_return(int, -1);
     }
     
@@ -353,7 +353,7 @@ async_(__internal_udp_recvfrom, udp_node_t* _socket; void* buff; size_t n; udp_p
         : recvfrom(socket->fd, buff, n, MSG_DONTWAIT, (struct sockaddr*)&out_addr, &sl);
 
         if (sz >= 0) {
-            __release_fd(socket->fd);
+            __release_fd_impl(socket->fd);
             if (!socket->is_connected && out_peer) {
                 out_peer->port = ntohs(out_addr.sin_port);
                 memcpy(&out_peer->ip_addr, &out_addr.sin_addr, 4);
@@ -366,7 +366,7 @@ async_(__internal_udp_recvfrom, udp_node_t* _socket; void* buff; size_t n; udp_p
         }
 
         else {
-            __release_fd(socket->fd);
+            __release_fd_impl(socket->fd);
             task_return(ssize_t, -1);
         }
     }
@@ -398,7 +398,7 @@ async_(__internal_udp_sendto, udp_node_t* _socket; void* buff; size_t n; udp_pee
         ? send(socket->fd, buff, n, MSG_DONTWAIT)
         : sendto(socket->fd, buff, n, MSG_DONTWAIT, (struct sockaddr*)&target, sizeof(target));
         if (sz >= 0) {
-            __release_fd(socket->fd);
+            __release_fd_impl(socket->fd);
             task_return(ssize_t, sz);
         }
         else if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -406,7 +406,7 @@ async_(__internal_udp_sendto, udp_node_t* _socket; void* buff; size_t n; udp_pee
             continue;
         }
         else {
-            __release_fd(socket->fd);
+            __release_fd_impl(socket->fd);
             task_return(ssize_t, -1);
         }
     }

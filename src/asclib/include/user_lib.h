@@ -15,14 +15,14 @@
 // TASK CREATION AND CONTEOL
 
 
-void __task_yield_impl();
+void __task_yield_impl(void);
 void task_detach(task_handle_t t);
-void* __task_alloc_ret_val(size_t s, void* src);
-void* __task_await_impl(task_handle_t th, int expect);
-any_result __task_await_any_impl(task_handle_t* handles, size_t count);
-all_result __task_await_all_impl(task_handle_t* handles, size_t num_task);
-task_handle_t __task_create_ex(task_entry_t te, size_t ov_stack_size, uint32_t __create_guard_page);
-task_handle_t __task_create(task_entry_t te);
+void* __task_alloc_ret_val_impl(usize s, void* src);
+void* __task_await_impl(task_handle_t th, i32 expect);
+any_result_t __task_await_any_impl(task_handle_t* handles, usize count);
+all_result_t __task_await_all_impl(task_handle_t* handles, usize num_task);
+task_handle_t __task_create_ex_impl(task_entry_t te, usize ov_stack_size, u32 __create_guard_page);
+task_handle_t __task_create_impl(task_entry_t te);
 void __task_drop_impl(task_handle_t th);
 
 
@@ -64,7 +64,7 @@ void __task_drop_impl(task_handle_t th);
 #define end_return(type, var) \
     do { \
         type __temp = var; \
-        return __task_alloc_ret_val(sizeof(type), &__temp); \
+        return __task_alloc_ret_val_impl(sizeof(type), &__temp); \
     } while(0); }
 
 // Return nothing
@@ -76,7 +76,7 @@ void __task_drop_impl(task_handle_t th);
 #define task_return(type, var) \
     do { \
         type __temp = var; \
-        return __task_alloc_ret_val(sizeof(type), &__temp); \
+        return __task_alloc_ret_val_impl(sizeof(type), &__temp); \
     } while(0);
 
 // Return nothing
@@ -136,22 +136,22 @@ void __task_drop_impl(task_handle_t th);
 #define task_spawn(name, ...) ({ \
     __ASCLIB__##name##__ARGDECL* _a = malloc(sizeof(__ASCLIB__##name##__ARGDECL)); \
     *_a = (__ASCLIB__##name##__ARGDECL){ __VA_ARGS__ }; \
-    task__arg__constructor _te = { .fptr = name, .value = _a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = TASK_DEFAULT_PAGES , .arg_malloced = 1}; \
-    __task_create(_te); \
+    task_entry_t _te = { .fptr = name, .value = _a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = TASK_DEFAULT_PAGES , .arg_malloced = 1}; \
+    __task_create_impl(_te); \
 })
 
 #define task_spawn_ex(name,stack_bytes, guardpage, ...) ({ \
     __ASCLIB__##name##__ARGDECL* _a = malloc(sizeof(__ASCLIB__##name##__ARGDECL)); \
     *_a = (__ASCLIB__##name##__ARGDECL){ __VA_ARGS__ }; \
     task_entry_t _te = { .fptr = name, .value = _a, .arg_size = sizeof(__ASCLIB__##name##__ARGDECL), .n_pages = 0 , .arg_malloced = 1}; \
-    __task_create_ex(_te, stack_bytes, guardpage); \
+    __task_create_ex_impl(_te, stack_bytes, guardpage); \
 })
 /**
  * @brief Extended task_new macro
  * @param n_pages N of memory pages (normally 4Kb) allocated as a stack.
  */
 #define task_new_ex(fptr, arg_type, value, n_pages) ({\
-    task_handle_t __val = __task_create(task_entry_ex(fptr, arg_type, value, n_pages)); \
+    task_handle_t __val = __task_create_impl(task_entry_ex(fptr, arg_type, value, n_pages)); \
     __val; \
 })
 

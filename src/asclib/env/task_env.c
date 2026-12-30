@@ -7,42 +7,40 @@
 
 // Global variable, maps key to memory index
 u64_arrlist_t* _env_tls_idx_table = NULL;
-uu_hash_map* _env_tls_desctructor_table = NULL;
-size_t _env_total_stack_size = 0;
+u64_hashmap_t* _env_tls_destructor_table = NULL;
+usize _env_total_stack_size = 0;
 
-extern TLS g_arrlist_t* generation_map;
-
-#define GET_SIZE(key) ({\
-    uint64_t sz = (key == 0)? _env_tls_idx_table->data[key] : (_env_tls_idx_table->data[key] - _env_tls_idx_table->data[key - 1]);\
-    (size_t)sz;\
+#define GET_SIZE(key) ({ \
+    u64 sz = ((key) == 0) ? _env_tls_idx_table->data[(key)] : (_env_tls_idx_table->data[(key)] - _env_tls_idx_table->data[(key) - 1]); \
+    (usize)sz; \
 })
 
 #define INITIAL_TLS_SIZE 4
 
-static void __set_hardcoded_keys();
+static void __set_hardcoded_keys(void);
 
 static void _env_tls_global_teardown(void) {
     if (_env_tls_idx_table) {
-        u64al_dealloc(&_env_tls_idx_table);
+        u64_arrlist_dealloc(&_env_tls_idx_table);
     }
-    if (_env_tls_desctructor_table) {
-        hm_dealloc(&_env_tls_desctructor_table);
+    if (_env_tls_destructor_table) {
+        u64_hashmap_dealloc(&_env_tls_destructor_table);
     }
 }
 
-
-uint64_t _env_new_tls_key(size_t sz, void(*destructor)(void*)) {
+u64 __env_new_tls_key_impl(usize sz, void (*destructor)(void*)) {
     if (!_env_tls_idx_table) {
-        _env_tls_idx_table = u64al_alloc(INITIAL_TLS_SIZE);
+        _env_tls_idx_table = u64_arrlist_alloc(INITIAL_TLS_SIZE);
     }
-    if (!_env_tls_desctructor_table) {
-        _env_tls_desctructor_table = hm_alloc(INITIAL_TLS_SIZE);
+    if (!_env_tls_destructor_table) {
+        _env_tls_destructor_table = u64_hashmap_alloc(INITIAL_TLS_SIZE);
     }
 
-    u64al_append(_env_tls_idx_table, (uint64_t)(_env_total_stack_size + sz));
-    uint64_t new_key = (size_t)_env_tls_idx_table->size - 1;
-    if (destructor != NULL) hm_add_entry(_env_tls_desctructor_table, new_key, (uintptr_t)destructor);
-    // Tear down these structures at the end of the program
+    u64_arrlist_append(_env_tls_idx_table, (u64)(_env_total_stack_size + sz));
+    u64 new_key = (u64)(_env_tls_idx_table->size - 1);
+    if (destructor != NULL) {
+        u64_hashmap_add(_env_tls_destructor_table, (usize)new_key, (uintptr_t)destructor);
+    }
     atexit(_env_tls_global_teardown);
 
     _env_total_stack_size += sz;
@@ -50,79 +48,70 @@ uint64_t _env_new_tls_key(size_t sz, void(*destructor)(void*)) {
     return new_key;
 }
 
-
-
-void _env_local_get(uint64_t key, void* buffer) {
+void __env_local_get_impl(u64 key, void* buffer) {
     worker_t* w = tl_worker;
-    ASSERT_CONTEXT(w, "_env_local_get()");
-    TCB* t = w->tasks.arr[w->tasks.current];
+    ASSERT_CONTEXT(w, "__env_local_get_impl()");
+    tcb_t* t = CURR_TCB(w);
 
-    uint64_t idx = (key > 0)? _env_tls_idx_table->data[key - 1] : 0;
-    size_t size = (size_t)(_env_tls_idx_table->data[key] - idx);
+    u64 idx = (key > 0) ? _env_tls_idx_table->data[key - 1] : 0;
+    usize size = (usize)(_env_tls_idx_table->data[key] - idx);
 
-    // Is only allocated if tls is used
     if (!t->tls) {
         t->tls = calloc(1, _env_total_stack_size);
-        // Its going to zero anyway
         __set_hardcoded_keys();
     }
 
-    memcpy(buffer, (uint8_t*)t->tls + idx, size);
+    memcpy(buffer, (u8*)t->tls + idx, size);
 }
 
-void _env_local_set(uint64_t key, void* val) {
+void __env_local_set_impl(u64 key, void* val) {
     worker_t* w = tl_worker;
-    ASSERT_CONTEXT(w, "_env_local_get()");
-    TCB* t = w->tasks.arr[w->tasks.current];
+    ASSERT_CONTEXT(w, "__env_local_set_impl()");
+    tcb_t* t = CURR_TCB(w);
 
-    uint64_t idx = (key > 0)? _env_tls_idx_table->data[key - 1] : 0;
-    size_t size = (size_t)(_env_tls_idx_table->data[key] - idx);
+    u64 idx = (key > 0) ? _env_tls_idx_table->data[key - 1] : 0;
+    usize size = (usize)(_env_tls_idx_table->data[key] - idx);
 
     if (key < 1) {
-        asc_error(WARN_KEY_READONLY, "_env_local_set", (any_t)key);
+        asc_error(WARN_KEY_READONLY, "__env_local_set_impl", (any_t)key);
         return;
     }
 
-    // Is only allocated if tls is used
     if (!t->tls) {
         t->tls = calloc(1, _env_total_stack_size);
         __set_hardcoded_keys();
     }
 
-    memcpy((uint8_t*)t->tls + idx, val, size);
+    memcpy((u8*)t->tls + idx, val, size);
 }
 
-static void __set_hardcoded_keys() {
+static void __set_hardcoded_keys(void) {
     worker_t* w = tl_worker;
-    uint64_t t = GET_FULL_HANDLE();
-    memcpy(w->tasks.arr[w->tasks.current]->tls,
-        &t, sizeof(uint64_t));
+    u64 t = GET_FULL_HANDLE();
+    memcpy(CURR_TCB(w)->tls, &t, sizeof(u64));
 }
 
-static void __env_local_get_of(uint64_t key, void* buffer, TCB* t) {
+static void __env_local_get_of(u64 key, void* buffer, tcb_t* t) {
+    u64 idx = (key > 0) ? _env_tls_idx_table->data[key - 1] : 0;
+    usize size = (usize)(_env_tls_idx_table->data[key] - idx);
 
-    uint64_t idx = (key > 0)? _env_tls_idx_table->data[key - 1] : 0;
-    size_t size = (size_t)(_env_tls_idx_table->data[key] - idx);
-
-    // Is only allocated if tls is used
     if (!t->tls) {
         return;
     }
 
-    memcpy(buffer, (uint8_t*)t->tls + idx, size);
+    memcpy(buffer, (u8*)t->tls + idx, size);
 }
 
-void _env_call_destructors(TCB* t)  {
+void _env_call_destructors(tcb_t* t) {
+    if (!_env_tls_destructor_table) return;
     void (*curr)(void*) = NULL;
     void* ptr = NULL;
-    for (size_t i = 0; i < _env_tls_desctructor_table->size; i++)
-    {
-        uint64_t key = _env_tls_desctructor_table->map[i].k;
-        curr =  (void (*)(void*))_env_tls_desctructor_table->map[i].v;
+    for (usize i = 0; i < _env_tls_destructor_table->capacity; i++) {
+        if (_env_tls_destructor_table->occ[i] != HM_OCCUPIED) continue;
+        u64 key = (u64)_env_tls_destructor_table->map[i].k;
+        curr = (void (*)(void*))_env_tls_destructor_table->map[i].v;
         __env_local_get_of(key, &ptr, t);
         if (ptr != NULL) curr(ptr);
         ptr = NULL;
     }
-    
 }
-

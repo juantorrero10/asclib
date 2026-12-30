@@ -28,9 +28,7 @@ TLS fd_map_t* fdh = NULL;
 
 //Forward decl
 static void set_nonblock(int fd);
-static void set_block(int fd);
-
-extern TLS g_arrlist_t* generation_map;
+static void set_block(i32 fd);
 
 
 struct _Async_Read_Params{
@@ -68,7 +66,7 @@ static void* __internal_read(void* __arg) {
             : read(fd, buff, sz);
         if (n >= 0)  {
             if (r)set_block(fd);
-            __release_fd(fd);
+            __release_fd_impl(fd);
             //INFO("DONE");
             task_return(ssize_t, n); 
         }
@@ -79,7 +77,7 @@ static void* __internal_read(void* __arg) {
             yield;
             continue;
         } if (n < 0) {
-            __release_fd(fd);
+            __release_fd_impl(fd);
             //INFO("ERR");
             if (r) set_block(fd);
             task_return(ssize_t, -1);
@@ -109,7 +107,7 @@ static void* __internal_write(void* __arg) {
 
             //Full write
             if (written_so_far >= total_to_write) {
-                __release_fd(fd);
+                __release_fd_impl(fd);
                 if (r) set_block(fd);
                 task_return(ssize_t, written_so_far);
             }   
@@ -125,7 +123,7 @@ static void* __internal_write(void* __arg) {
             }
             // Erorr
             if (r) set_block(fd);
-            __release_fd(fd);
+            __release_fd_impl(fd);
             task_return(ssize_t, -1);
         }
 
@@ -160,7 +158,7 @@ task_handle_t asc_write(int fd, void* buff, size_t __n) {
         .n_pages = 0,
     };
 
-    return __task_create_ex(
+    return __task_create_ex_impl(
         te, 4096, ENABLE_GUARD_PAGE
     );
 }
@@ -181,7 +179,7 @@ task_handle_t asc_send(int fd, void* buff, size_t __n) {
         .n_pages = 0,
     };
 
-    return __task_create_ex(
+    return __task_create_ex_impl(
         te, 4096, ENABLE_GUARD_PAGE
     );
 }
@@ -202,7 +200,7 @@ task_handle_t asc_read(int fd, void* buff, size_t __n) {
         .n_pages = 0,
     };
 
-    return __task_create_ex(
+    return __task_create_ex_impl(
         te, 4096, ENABLE_GUARD_PAGE);
 }
 
@@ -222,7 +220,7 @@ task_handle_t asc_recv(int fd, void* buff, size_t __n) {
         .n_pages = 0,
     };
 
-    return __task_create_ex(
+    return __task_create_ex_impl(
         te, 4096, ENABLE_GUARD_PAGE);
 }
 
@@ -251,7 +249,7 @@ void __claim_fd(int fd, size_t task, uint32_t events) {
     };
 }
 
-void __release_fd(int fd) {
+void __release_fd_impl(int fd) {
     assert(fd >= 0);
     worker_t* w = tl_worker;
     assert(fdh);
@@ -295,7 +293,7 @@ async(__internal_sendfile, int out_fd; int in_fd; size_t total_size) {
         if (n >= 0) {
             // Success! current_offset was updated by the kernel.
             if ((size_t)current_offset >= total_size) {
-                __release_fd(out_fd);
+                __release_fd_impl(out_fd);
                 task_return(ssize_t, (ssize_t)current_offset);
             }
             
@@ -310,7 +308,7 @@ async(__internal_sendfile, int out_fd; int in_fd; size_t total_size) {
                 continue;
             }
             // Real Error
-            __release_fd(out_fd);
+            __release_fd_impl(out_fd);
             task_return(ssize_t, -1);
         }
     }
@@ -334,7 +332,7 @@ async(__internal_readv, int fd; const struct iovec *_iovec; int vector_size; int
         ssize_t n = readv(fd, __iovec, vector_size);
         if (n >= 0) {
             if (r) set_block(fd);
-            __release_fd(fd);
+            __release_fd_impl(fd);
             task_return(ssize_t, n);
         }
 
@@ -346,7 +344,7 @@ async(__internal_readv, int fd; const struct iovec *_iovec; int vector_size; int
 
         if (n <= 0) {
             if (r) set_block(fd);
-            __release_fd(fd);
+            __release_fd_impl(fd);
             task_return(ssize_t, -1);
         }
     }
@@ -363,7 +361,7 @@ async( __internal_recvmsg, int fd; struct msghdr *message) {
         ssize_t n = recvmsg(fd, msg, MSG_DONTWAIT | MSG_NOSIGNAL);
 
         if (n >= 0) {
-            __release_fd(fd);
+            __release_fd_impl(fd);
             task_return(ssize_t, n);
         }
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -372,7 +370,7 @@ async( __internal_recvmsg, int fd; struct msghdr *message) {
             continue;
         }
         if (n <= 0) {
-            __release_fd(fd);
+            __release_fd_impl(fd);
             task_return(ssize_t, -1);
         }
     }
@@ -430,12 +428,12 @@ async(__internal_writev, int fd; const struct iovec *vecs; int vector_size; int 
 
         if ( n < 0) {
             if (tb) set_block(fd);
-            __release_fd(fd);
+            __release_fd_impl(fd);
             task_return(ssize_t, -1);
         }
     }
     if (tb) set_block(fd);
-    __release_fd(fd);
+    __release_fd_impl(fd);
     end_return(ssize_t, total_writen);
 }
 
@@ -473,11 +471,11 @@ async(__internal_sendmsg, int fd; const struct msghdr *msg) {
         }
 
         if ( n < 0) {
-            __release_fd(fd);
+            __release_fd_impl(fd);
             task_return(ssize_t, -1);
         }
     }
-    __release_fd(fd);
+    __release_fd_impl(fd);
     end_return(ssize_t, total_writen);
 }
 

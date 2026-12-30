@@ -35,8 +35,8 @@
 
 
 
-// Managed by task_mem.c
-extern TLS g_arrlist_t* generation_map;
+// Returns pointer to TLS worker
+
 
 typedef struct _ASCLIB_Oneshot_pair_   *oneshot_pair_t;
 typedef struct _ASCLIB_Oneshot_RX_     *oneshot_rx_t;
@@ -84,7 +84,7 @@ static void* __internal_oneshot_recv(void* __arg) {
     if (chan->sent == 0) {
         //Wait
         STATUS_OF(w->tasks.current) = WAITING;
-        w->tasks.arr[w->tasks.current]->w_reason = WAIT_CHANNEL;
+        CURR_TCB(w)->w_reason = WAIT_CHANNEL;
         chan->rx_waiter = GET_FULL_HANDLE();
         __task_yield_impl();
     }
@@ -114,8 +114,8 @@ static void* __internal_oneshot_send(void* __arg) {
     worker_t* w = tl_worker;
 
     if (chan->rx_waiter != (size_t)-2) {
-        w->tasks.arr[LOWER_32(chan->rx_waiter)]->status = READY;
-        w->tasks.arr[LOWER_32(chan->rx_waiter)]->w_reason = WAIT_NONE;
+        TASK_TCB(w, LOWER_32(chan->rx_waiter))->status = READY;
+        TASK_TCB(w, LOWER_32(chan->rx_waiter))->w_reason = WAIT_NONE;
     }
 
     task_return(chan_err_t, CHAN_OK);
@@ -146,7 +146,7 @@ static void oneshot_free(oneshot_pair_t* p) {
     oneshot_t** c = (oneshot_t**)p;
     free((*c)->payload);
     (*c)->payload = NULL;
-    u64al_dealloc(&((*c)->action_waiters));
+    u64_arrlist_dealloc(&((*c)->action_waiters));
     (*c)->action_waiters = NULL;
     free((*c));
     *c = NULL;
@@ -240,15 +240,15 @@ oneshot_tx_t oneshot_take_tx(oneshot_tx_ref_t ref) {
     return(oneshot_tx_t)chan;
 }
 
-void __oneshot_forcedrop_tx(oneshot_tx_t tx) {
+void __oneshot_forcedrop_tx_impl(oneshot_tx_t tx) {
     oneshot_t* chan = (oneshot_t*)tx;
     worker_t* w = tl_worker;
     ASSERT_CONTEXT(w, "CHANNELS::oneshot_drop_tx()");
 
 
     if (chan->rx_waiter != (size_t)-1 && chan->rx_waiter != (size_t)-2 && !IS_STALE(chan->rx_waiter)) {
-        w->tasks.arr[LOWER_32(chan->rx_waiter)]->status = READY;
-        w->tasks.arr[LOWER_32(chan->rx_waiter)]->w_reason = WAIT_NONE;
+        TASK_TCB(w, LOWER_32(chan->rx_waiter))->status = READY;
+        TASK_TCB(w, LOWER_32(chan->rx_waiter))->w_reason = WAIT_NONE;
         chan->rx_waiter = -1;
     }
 
@@ -278,10 +278,10 @@ void oneshot_drop_tx(oneshot_tx_t tx) {
     worker_t* w = tl_worker;
     ASSERT_CONTEXT(w, "CHANNELS::oneshot_drop_tx()");
     ASSERT_OWNER(chan, 0, "CHANNELS::oneshot_drop_tx()");
-    __oneshot_forcedrop_tx(tx);
+    __oneshot_forcedrop_tx_impl(tx);
 }
 
-void __oneshot_forcedrop_rx(oneshot_rx_t rx) {
+void __oneshot_forcedrop_rx_impl(oneshot_rx_t rx) {
     oneshot_t* chan = (oneshot_t*)rx;
     worker_t* w = tl_worker;
     ASSERT_CONTEXT(w, "CHANNELS::oneshot_drop_rx()");
@@ -312,7 +312,7 @@ void oneshot_drop_rx(oneshot_rx_t rx) {
     worker_t* w = tl_worker;
     ASSERT_CONTEXT(w, "CHANNELS::oneshot_drop_rx()");
     ASSERT_OWNER(chan, 1, "CHANNELS::oneshot_drop_rx()");
-    __oneshot_forcedrop_rx(rx);
+    __oneshot_forcedrop_rx_impl(rx);
 }
 
 void oneshot_assert_closed(oneshot_pair_t pair) {
@@ -355,7 +355,7 @@ task_handle_t asc_oneshot_recv(oneshot_rx_t rx, void* buffer) {
     a->rx = (oneshot_t*)rx;
     a->caller = GET_FULL_HANDLE();
     
-    return __task_create_ex( 
+    return __task_create_ex_impl( 
         (task_entry_t){.fptr = __internal_oneshot_recv, .arg_malloced = 0, .value = (void*)a, .arg_size = 0},
         4096,
         1
@@ -372,7 +372,7 @@ task_handle_t asc_oneshot_send(oneshot_tx_t tx, void* payload) {
     a->tx = (oneshot_t*)tx;
     a->caller = GET_FULL_HANDLE();
     
-    return __task_create_ex( 
+    return __task_create_ex_impl( 
         (task_entry_t){.fptr = __internal_oneshot_send, .arg_malloced = 0, .value = (void*)a, .arg_size = 0},
         4096,
         1
@@ -382,20 +382,20 @@ task_handle_t asc_oneshot_send(oneshot_tx_t tx, void* payload) {
 static void notify_waiters(oneshot_t* chan) {
     if (!chan || !chan->action_waiters) return;
     worker_t* w = tl_worker;
-    
 
-    while(chan->action_waiters->size > 0) {
-        task_handle_t th = u64al_pop(chan->action_waiters, 0);
-        TCB* t = w->tasks.arr[LOWER_32(th)];
-        if (TCB_AT(LOWER_32(th)) && !IS_STALE(th) && t->status == WAITING && t->w_reason == WAIT_CHANNEL) {
-            t->status = READY;
+    u64 th_val = 0;
+    while (u64_arrlist_pop(chan->action_waiters, &th_val)) {
+        task_handle_t th = (task_handle_t)th_val;
+        if (TCB_AT(LOWER_32(th)) && !IS_STALE(th)) {
+            tcb_t* t = TASK_TCB(w, LOWER_32(th));
+            if (t->status == WAITING && t->w_reason == WAIT_CHANNEL) {
+                t->status = READY;
+            }
         }
     }
 }
 
-
 async(__internal_wait_change, void* any_end) {
-
     oneshot_t* chan = (oneshot_t*)arg(any_end);
     if (!chan) {
         asc_chan_error(CHAN_ERROR_NULL_PTR, "CHANNELS::oneshot_wait_change()", (any_t)0, (any_t)0, (any_t)0); 
@@ -403,15 +403,15 @@ async(__internal_wait_change, void* any_end) {
     }
 
     worker_t* w = tl_worker;
-    TCB* t = w->tasks.arr[w->tasks.current];
+    tcb_t* t = CURR_TCB(w);
 
     if (!chan->action_waiters) {
-        chan->action_waiters = u64al_alloc(2);
+        chan->action_waiters = u64_arrlist_alloc(2);
     }
 
     t->status = WAITING;
     t->w_reason = WAIT_CHANNEL;
-    u64al_append(chan->action_waiters, (uint64_t)GET_FULL_HANDLE());
+    u64_arrlist_append(chan->action_waiters, (u64)GET_FULL_HANDLE());
     yield;
 
     end_return_void();
